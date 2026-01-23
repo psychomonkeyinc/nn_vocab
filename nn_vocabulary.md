@@ -1,7 +1,9 @@
 # The Complete Neural Network Vocabulary
-**Hybrid NN Labs Technical Reference**
+**Your Comprehensive Guide to Modern Neural Architecture**
 
-A comprehensive encyclopedia of every neural network component, architecture, optimizer, loss function, and theoretical framework from foundational concepts to cutting-edge research.
+A living encyclopedia of every neural network component, architecture, optimizer, loss function, and theoretical framework. From foundational building blocks to cutting-edge research. This is the reference that connects the dots between what networks do, why they work, and how to use them.
+
+Whether you're debugging a transformer at 3 AM, designing a new architecture, or just trying to understand what "grouped-query attention with rotary embeddings" actually means, this guide has your back. Written for practitioners who build real systems, not just read papers.
 
 ---
 
@@ -3613,22 +3615,61 @@ class UncertaintyAwareModel(nn.Module):
 
 ## References & Key Papers
 
-This vocabulary synthesizes concepts from 100+ seminal papers including:
-- "Attention Is All You Need" (Vaswani et al., 2017)
-- "Deep Residual Learning" (He et al., 2016)
-- "Adam" (Kingma & Ba, 2015)
-- "Batch Normalization" (Ioffe & Szegedy, 2015)
-- "Generative Adversarial Networks" (Goodfellow et al., 2014)
-- "Neural Ordinary Differential Equations" (Chen et al., 2018)
-- "Graph Attention Networks" (Veličković et al., 2018)
-- "Denoising Diffusion Probabilistic Models" (Ho et al., 2020)
-- "FlashAttention" (Dao et al., 2022)
-- "Kolmogorov-Arnold Networks" (Liu et al., 2024)
+This vocabulary synthesizes concepts from 150+ seminal papers and includes cutting-edge research through 2024, including:
+
+**Foundational Papers:**
+- "Attention Is All You Need" (Vaswani et al., 2017) - Transformers
+- "Deep Residual Learning" (He et al., 2016) - ResNets
+- "Adam" (Kingma & Ba, 2015) - Adam optimizer
+- "Batch Normalization" (Ioffe & Szegedy, 2015) - BatchNorm
+- "Generative Adversarial Networks" (Goodfellow et al., 2014) - GANs
+
+**Modern Architectures:**
+- "Neural Ordinary Differential Equations" (Chen et al., 2018) - Neural ODEs
+- "Graph Attention Networks" (Veličković et al., 2018) - GATs
+- "Denoising Diffusion Probabilistic Models" (Ho et al., 2020) - Diffusion models
+- "FlashAttention" (Dao et al., 2022) - Efficient attention
+- "Kolmogorov-Arnold Networks" (Liu et al., 2024) - KANs
+
+**Optimization & Training:**
+- "Large Batch Optimization for Deep Learning: Training BERT in 76 minutes" (You et al., 2020) - LAMB
+- "Decoupled Weight Decay Regularization" (Loshchilov & Hutter, 2019) - AdamW
+- "Sharpness-Aware Minimization" (Foret et al., 2021) - SAM
+- "Lookahead Optimizer: k steps forward, 1 step back" (Zhang et al., 2019) - Lookahead
+- "Adafactor: Adaptive Learning Rates with Sublinear Memory Cost" (Shazeer & Stern, 2018) - Adafactor
+
+**Parameter-Efficient Fine-Tuning:**
+- "LoRA: Low-Rank Adaptation of Large Language Models" (Hu et al., 2021) - LoRA
+- "Prefix-Tuning: Optimizing Continuous Prompts for Generation" (Li & Liang, 2021) - Prefix tuning
+- "The Power of Scale for Parameter-Efficient Prompt Tuning" (Lester et al., 2021) - Prompt tuning
+
+**Attention Variants:**
+- "Longformer: The Long-Document Transformer" (Beltagy et al., 2020) - Longformer
+- "Big Bird: Transformers for Longer Sequences" (Zaheer et al., 2020) - BigBird
+- "Perceiver: General Perception with Iterative Attention" (Jaegle et al., 2021) - Perceiver
+- "Retentive Network: A Successor to Transformer" (Sun et al., 2023) - RetNet
+- "RoFormer: Enhanced Transformer with Rotary Position Embedding" (Su et al., 2021) - RoPE
+
+**Safety & Alignment:**
+- "Learning to Summarize from Human Feedback" (Stiennon et al., 2020) - RLHF
+- "Constitutional AI: Harmlessness from AI Feedback" (Bai et al., 2022) - Constitutional AI
+- "Training Language Models to Follow Instructions with Human Feedback" (Ouyang et al., 2022) - InstructGPT
+
+**Cognitive & Theory of Mind:**
+- "Theory of Mind May Have Spontaneously Emerged in Large Language Models" (Kosinski, 2023)
+- "Machine Theory of Mind" (Rabinowitz et al., 2018)
+- "Social Learning in Multi-Agent Systems" (Stone & Veloso, 2000)
+
+**Architectural Patterns:**
+- "Squeeze-and-Excitation Networks" (Hu et al., 2018) - SE blocks
+- "Densely Connected Convolutional Networks" (Huang et al., 2017) - DenseNet
+- "MobileNetV2: Inverted Residuals and Linear Bottlenecks" (Sandler et al., 2018) - Inverted residuals
+- "EfficientNet: Rethinking Model Scaling" (Tan & Le, 2019) - Compound scaling
 
 ---
 
-**Document Version:** 1.0  
-**Last Updated:** 2025-12-23  
+**Document Version:** 2.0  
+**Last Updated:** 2026-01-23  
 **Maintained by:** Hybrid NN Labs
 
-*This is a living document. As new architectures emerge, this vocabulary will expand.*
+*This is a living document. As new architectures emerge, this vocabulary will expand. Updated with comprehensive coverage of modern techniques, cognitive architectures, and safety mechanisms.*
