@@ -24,6 +24,12 @@ A comprehensive encyclopedia of every neural network component, architecture, op
 16. [Quantum & Optical Networks](#quantum--optical-networks)
 17. [Specialized Architectures](#specialized-architectures)
 18. [Hardware-Specific Optimizations](#hardware-specific-optimizations)
+19. [Block Types & Architectural Patterns](#block-types--architectural-patterns)
+20. [Embedding Strategies](#embedding-strategies)
+21. [Data Flow Directions](#data-flow-directions)
+22. [Theory of Mind & Cognitive Architectures](#theory-of-mind--cognitive-architectures)
+23. [Persona Manifolds & Identity Embeddings](#persona-manifolds--identity-embeddings)
+24. [Guardrails & Safety Mechanisms](#guardrails--safety-mechanisms)
 
 ---
 
@@ -79,6 +85,96 @@ output = sum(gate[i] * expert[i](x) for i in top_k)
 ```
 **When to use:** Object recognition with viewpoint invariance.
 **Papers:** "Dynamic Routing Between Capsules" (Sabour et al., 2017).
+
+### Low-Rank Adaptation (LoRA)
+**What it does:** Fine-tunes large models by training low-rank decomposition matrices instead of full weights.
+**The math:** For a weight matrix W, learn ΔW = BA where B ∈ ℝ^(d×r), A ∈ ℝ^(r×k), and r << min(d,k)
+```python
+# Using PEFT library
+from peft import LoraConfig, get_peft_model
+
+config = LoraConfig(
+    r=8,  # Low-rank dimension
+    lora_alpha=32,  # Scaling factor
+    target_modules=["q_proj", "v_proj"],  # Which layers to adapt
+    lora_dropout=0.1
+)
+model = get_peft_model(base_model, config)
+```
+**When to use:** Fine-tuning LLMs (GPT, LLaMA) with limited compute, parameter-efficient transfer learning.
+**Models using it:** Most modern LLM fine-tuning (Alpaca, Vicuna), Stable Diffusion LoRA.
+**Pairs with:** AdamW, lower learning rates than full fine-tuning (1e-4 to 1e-3).
+**Papers:** "LoRA: Low-Rank Adaptation of Large Language Models" (Hu et al., 2021).
+
+### Adapter Layers
+**What it does:** Inserts small trainable modules between frozen pre-trained layers.
+```python
+class Adapter(nn.Module):
+    def __init__(self, hidden_size, adapter_size=64):
+        super().__init__()
+        self.down_proj = nn.Linear(hidden_size, adapter_size)
+        self.up_proj = nn.Linear(adapter_size, hidden_size)
+        self.activation = nn.ReLU()
+    
+    def forward(self, x):
+        return x + self.up_proj(self.activation(self.down_proj(x)))
+```
+**When to use:** Multi-task learning, domain adaptation without retraining full model.
+**Models using it:** BERT adapters, T5 adapters, Vision Transformer adapters.
+**Pairs with:** Higher learning rate for adapters than base model.
+
+### Prefix Tuning
+**What it does:** Prepends learnable continuous vectors (virtual tokens) to input sequences.
+```python
+class PrefixTuning(nn.Module):
+    def __init__(self, prefix_length, hidden_dim):
+        super().__init__()
+        self.prefix = nn.Parameter(torch.randn(prefix_length, hidden_dim))
+    
+    def forward(self, x):
+        batch_size = x.size(0)
+        prefix_expanded = self.prefix.unsqueeze(0).expand(batch_size, -1, -1)
+        return torch.cat([prefix_expanded, x], dim=1)
+```
+**When to use:** Prompt engineering, controllable generation, task-specific fine-tuning.
+**Models using it:** GPT-style models, T5 for controllable generation.
+**Papers:** "Prefix-Tuning: Optimizing Continuous Prompts for Generation" (Li & Liang, 2021).
+
+### Prompt Tuning
+**What it does:** Similar to prefix tuning but only learns the embedding layer prompts.
+```python
+# Learnable prompt tokens added to vocabulary
+prompt_embeddings = nn.Embedding(num_virtual_tokens, embedding_dim)
+```
+**When to use:** Parameter-efficient fine-tuning with minimal trainable params.
+**Models using it:** T5, GPT variants for few-shot learning.
+
+### Gated Linear Units (GLU)
+**What it does:** Element-wise product of two linear transformations, one gated by sigmoid/softmax.
+**The math:** GLU(x) = (xW + b) ⊗ σ(xV + c)
+```python
+class GLU(nn.Module):
+    def __init__(self, input_dim, output_dim):
+        super().__init__()
+        self.linear = nn.Linear(input_dim, output_dim)
+        self.gate = nn.Linear(input_dim, output_dim)
+    
+    def forward(self, x):
+        return self.linear(x) * torch.sigmoid(self.gate(x))
+```
+**When to use:** Language modeling, replacing FFN in Transformers.
+**Models using it:** GPT-2/3, PaLM (uses SwiGLU variant).
+**Variants:** ReGLU (ReLU gate), SwiGLU (Swish gate), GeGLU (GELU gate).
+
+### Expert Choice Routing
+**What it does:** Experts select top-k tokens instead of tokens selecting experts (inverse MoE).
+```python
+# Conceptual: Each expert picks its favorite tokens
+expert_scores = compute_affinity(experts, tokens)  # Shape: [num_experts, num_tokens]
+top_k_tokens = expert_scores.topk(k, dim=1)
+```
+**When to use:** Better load balancing than standard MoE, reducing token dropping.
+**Models using it:** Google's Switch Transformer variants.
 
 ---
 
@@ -297,6 +393,146 @@ PE(pos, 2i) = sin(pos / 10000^(2i/d))
 ```python
 nn.Embedding(max_seq_len, embed_dim)
 ```
+
+### Sliding Window Attention
+**What it does:** Each token attends only to a fixed-size window around it.
+**The math:** For token i, attention window is [i-w, i+w] where w is window size.
+```python
+def sliding_window_attention(q, k, v, window_size=256):
+    # Create attention mask for local window
+    seq_len = q.size(1)
+    mask = torch.zeros(seq_len, seq_len)
+    for i in range(seq_len):
+        start = max(0, i - window_size)
+        end = min(seq_len, i + window_size + 1)
+        mask[i, start:end] = 1
+    
+    attn = torch.softmax(q @ k.T / math.sqrt(d_k) + (1 - mask) * -1e9, dim=-1)
+    return attn @ v
+```
+**When to use:** Long documents, reducing O(n²) cost while preserving local context.
+**Models using it:** Longformer, BigBird (combined with global attention).
+**Papers:** "Longformer: The Long-Document Transformer" (Beltagy et al., 2020).
+
+### Global + Local Attention (Hybrid)
+**What it does:** Some tokens get global attention while most use local/sliding window.
+```python
+# Longformer pattern:
+# - Special tokens (CLS, SEP) attend globally
+# - Content tokens use sliding window
+global_tokens = [0]  # CLS token
+for i in range(seq_len):
+    if i in global_tokens:
+        attend_to = list(range(seq_len))  # Global
+    else:
+        attend_to = sliding_window(i, window_size)  # Local
+```
+**When to use:** Document understanding, where some tokens need full context.
+**Models using it:** Longformer, LED (Longformer Encoder-Decoder).
+
+### Dilated Attention
+**What it does:** Attention with gaps, attending to every k-th token.
+```python
+# Attend to positions: i, i+k, i+2k, i+3k, ...
+# Similar to dilated convolutions but for attention
+```
+**When to use:** Capturing patterns at multiple scales without full O(n²) cost.
+**Models using it:** Some BigBird variants.
+
+### Random Attention (BigBird)
+**What it does:** Each token attends to random subset of tokens for global connectivity.
+```python
+# Combine: local window + random tokens + global tokens
+import random
+def bigbird_attention_pattern(seq_len, window_size=3, num_random=3, num_global=2):
+    patterns = []
+    for i in range(seq_len):
+        attend_to = set()
+        # Local window
+        attend_to.update(range(max(0, i-window_size), min(seq_len, i+window_size+1)))
+        # Random tokens
+        attend_to.update(random.sample(range(seq_len), num_random))
+        # Global tokens
+        attend_to.update(range(num_global))
+        patterns.append(sorted(attend_to))
+    return patterns
+```
+**When to use:** Very long sequences with sparse dependencies.
+**Models using it:** BigBird for genomics, long documents.
+**Papers:** "Big Bird: Transformers for Longer Sequences" (Zaheer et al., 2020).
+
+### Axial Attention
+**What it does:** Factorizes 2D attention into row-wise and column-wise attention.
+```python
+# For image patches arranged in H×W grid:
+# 1. Attend within each row (W positions)
+# 2. Attend within each column (H positions)
+# Cost: O(H×W×(H+W)) instead of O((H×W)²)
+```
+**When to use:** High-resolution images, video, reducing attention cost for 2D inputs.
+**Models using it:** Axial-DeepLab for segmentation.
+**Papers:** "Axial Attention in Multidimensional Transformers" (Ho et al., 2019).
+
+### Perceiver / Cross-Attention to Latents
+**What it does:** Large input attends to small set of learned latent vectors.
+```python
+class PerceiverAttention(nn.Module):
+    def __init__(self, num_latents=512, latent_dim=512, input_dim=1024):
+        super().__init__()
+        self.latents = nn.Parameter(torch.randn(num_latents, latent_dim))
+        self.cross_attn = CrossAttention(latent_dim, input_dim)
+    
+    def forward(self, x):
+        # x shape: [batch, seq_len, input_dim]
+        # latents attend to input
+        return self.cross_attn(self.latents, x)
+```
+**When to use:** Processing very large inputs (images, point clouds, multimodal) with fixed compute.
+**Models using it:** Perceiver, Perceiver IO for arbitrary inputs/outputs.
+**Papers:** "Perceiver: General Perception with Iterative Attention" (Jaegle et al., 2021).
+
+### Cached Attention (KV Cache)
+**What it does:** Stores previous key/value pairs for autoregressive generation.
+```python
+class CachedAttention:
+    def __init__(self):
+        self.cache_k = []
+        self.cache_v = []
+    
+    def forward(self, q, k, v):
+        # Append new k, v to cache
+        self.cache_k.append(k)
+        self.cache_v.append(v)
+        k_full = torch.cat(self.cache_k, dim=1)
+        v_full = torch.cat(self.cache_v, dim=1)
+        return attention(q, k_full, v_full)
+```
+**When to use:** Text generation, reducing redundant computation during decoding.
+**Models using it:** All autoregressive Transformers (GPT, LLaMA) during inference.
+
+### Retentive Networks (RetNet)
+**What it does:** Parallel training, recurrent inference via retention mechanism (alternative to attention).
+**The math:** 
+```
+Retention: O_t = (Q_t K^T) ⊙ D_t V
+where D_t is causal decay matrix
+```
+```python
+# Dual form: acts like attention (parallel) or RNN (sequential)
+```
+**When to use:** When you want Transformer quality with RNN efficiency at inference.
+**Models using it:** RetNet as GPT alternative.
+**Papers:** "Retentive Network: A Successor to Transformer" (Sun et al., 2023).
+
+### RWKV (Receptance Weighted Key Value)
+**What it does:** RNN-like architecture with attention-like mixing, linear complexity.
+```python
+# Time-mixing combines current and previous states
+# Channel-mixing is position-wise FFN
+```
+**When to use:** Long context with constant memory, streaming inference.
+**Models using it:** RWKV language models (up to 14B parameters).
+**Papers:** RWKV architecture (BlinkDL, 2023).
 
 ---
 
@@ -910,33 +1146,278 @@ for step, batch in enumerate(train_dataloader):
 **Summary:**
 LAMB is the **go-to optimizer for large-batch transformer training**. If you're pre-training BERT/GPT-style models on multiple GPUs/TPUs and want to minimize training time, LAMB enables batch sizes of 32K-64K without sacrificing accuracy. For smaller batches (<8K) or fine-tuning, stick with AdamW.
 
-
 ### LARS (Layer-wise Adaptive Rate Scaling)
-```python
-# Scales learning rate per layer
+**What it does:** Scales learning rate per layer based on weight and gradient norms, enabling large-batch training for vision models.
+
+**The math:**
 ```
-**When to use:** Large-batch ResNet training.
+For each layer l:
+λ^l = η * ||w^l|| / (||∇L(w^l)|| + β||w^l||)
+w^l_new = w^l - λ^l * ∇L(w^l)
+
+where:
+- η is global learning rate
+- ||w^l|| is L2 norm of layer weights
+- ||∇L(w^l)|| is L2 norm of gradients
+- β is weight decay coefficient
+```
+
+```python
+# PyTorch LARS
+from torchlars import LARS
+
+base_optimizer = torch.optim.SGD(model.parameters(), lr=0.1, momentum=0.9)
+optimizer = LARS(optimizer=base_optimizer, eps=1e-8, trust_coef=0.001)
+```
+
+**When to use:** 
+- Large-batch ResNet/EfficientNet training (batch size >8K)
+- Computer vision models at scale
+- Distributed training of CNNs
+
+**Models using it:** ResNet-50 trained with batch size 32K, ImageNet in 1 hour training.
+
+**LARS vs LAMB:**
+- LARS: Better for CNNs (ResNet, EfficientNet)
+- LAMB: Better for Transformers (BERT, GPT)
+
+**Papers:** "Large Batch Training of Convolutional Networks" (Ginsburg et al., 2018).
+
+### Adafactor
+**What it does:** Memory-efficient adaptive optimizer that doesn't store full second moments.
+
+**The innovation:** Factorizes the second moment matrix to reduce memory from O(n²) to O(n).
+
+**The math:**
+Instead of storing full v_t for each parameter, factorize:
+```
+For matrix parameters (d×k):
+- Store row factors: R_t ∈ ℝ^d
+- Store column factors: C_t ∈ ℝ^k  
+- Reconstruct: v_t ≈ R_t ⊗ C_t
+
+Memory: O(d×k) → O(d+k)
+```
+
+```python
+from transformers import Adafactor
+
+optimizer = Adafactor(
+    model.parameters(),
+    scale_parameter=True,      # Scale by RMS of weights
+    relative_step=True,        # Use dynamic learning rate
+    warmup_init=True,          # Start with tiny LR
+    lr=None                    # Let Adafactor decide
+)
+```
+
+**When to use:**
+- Training huge models where memory is tight (T5, mT5)
+- When you can't fit Adam's optimizer states
+- Long training runs where saving memory matters
+
+**Models using it:** T5, mT5 (Google's multilingual T5).
+
+**Memory savings:**
+- Adam/AdamW: 2× model params (m_t + v_t)
+- Adafactor: ~1.3× model params (factorized storage)
+
+**Trade-offs:**
+- ✅ Much lower memory usage
+- ✅ Still adaptive like Adam
+- ❌ Slightly less stable than Adam
+- ❌ May need more tuning
+
+**Papers:** "Adafactor: Adaptive Learning Rates with Sublinear Memory Cost" (Shazeer & Stern, 2018).
+
+### NovoGrad
+**What it does:** Variant of Adam that normalizes gradients by layer-wise stochastic norm.
+
+**The math:**
+```
+g_t^l = ∇L_t(w^l)                                    # Layer gradients
+v_t^l = β₂ * v_{t-1}^l + (1 - β₂) * ||g_t^l||²      # Second moment of gradient norm
+m_t^l = β₁ * m_{t-1}^l + g_t^l / (√v_t^l + ε)      # Normalized gradient with momentum
+w_t^l = w_{t-1}^l - α_t * (m_t^l + λ * w_{t-1}^l)  # Update with weight decay
+```
+
+```python
+# From NVIDIA's implementation
+from apex.optimizers import NovoGrad
+
+optimizer = NovoGrad(
+    model.parameters(),
+    lr=1e-3,
+    betas=(0.95, 0.98),
+    weight_decay=0.001
+)
+```
+
+**When to use:**
+- Speech recognition models (Jasper, QuartzNet)
+- Large batch training for audio/NLP
+- When Adam plateaus or converges slowly
+
+**Models using it:** Jasper (NVIDIA's speech model), QuartzNet.
+
+**Benefits:**
+- More stable than Adam for large models
+- Works well with large learning rates
+- Less sensitive to hyperparameters
+
+**Papers:** "Stochastic Gradient Methods with Layer-wise Adaptive Moments" (Ginsburg et al., 2019).
 
 ### Lookahead
-```python
-# Wraps another optimizer
+**What it does:** Meta-optimizer that wraps any base optimizer, maintains slow-moving weights for stability.
+
+**The algorithm:**
 ```
-**When to use:** Stabilizes training.
-**Papers:** "Lookahead Optimizer" (Zhang et al., 2019).
+1. Inner optimizer takes k fast steps
+2. Lookahead updates slow weights toward fast weights
+3. Reset fast weights to slow weights
+
+Mathematically:
+θ_fast updates for k steps with base optimizer
+θ_slow = θ_slow + α * (θ_fast - θ_slow)
+θ_fast = θ_slow
+```
+
+```python
+from lookahead import Lookahead
+
+# Wrap any optimizer
+base_optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
+optimizer = Lookahead(base_optimizer, k=5, alpha=0.5)
+
+# Or with SGD
+base_optimizer = torch.optim.SGD(model.parameters(), lr=0.1, momentum=0.9)
+optimizer = Lookahead(base_optimizer, k=5, alpha=0.5)
+```
+
+**When to use:**
+- Stabilizing training that's noisy or oscillating
+- Combining with aggressive optimizers (high LR SGD)
+- Improving generalization
+
+**Benefits:**
+- ✅ Works with any base optimizer
+- ✅ Reduces variance in training
+- ✅ Often improves generalization
+- ✅ Minimal hyperparameter tuning (k=5, α=0.5 work well)
+
+**Papers:** "Lookahead Optimizer: k steps forward, 1 step back" (Zhang et al., 2019).
 
 ### SAM (Sharpness-Aware Minimization)
-```python
-# Seeks flat minima for better generalization
+**What it does:** Seeks flat minima instead of sharp minima, improving generalization by minimizing both loss and loss sharpness.
+
+**The key insight:** Flat minima generalize better than sharp minima. SAM finds parameters where the loss is low AND the gradient of loss w.r.t. perturbations is low.
+
+**The math:**
 ```
-**When to use:** Improving generalization.
-**Papers:** "Sharpness-Aware Minimization" (Foret et al., 2021).
+Minimize: max_{||ε||≤ρ} L(w + ε)
+
+Two-step process:
+1. Compute adversarial perturbation: ε = ρ * ∇L(w) / ||∇L(w)||
+2. Update weights using gradient at perturbed point: w ← w - α * ∇L(w + ε)
+```
+
+```python
+# Using SAM from torch-optimizer
+from torch_optimizer import SAM
+
+base_optimizer = torch.optim.SGD
+optimizer = SAM(model.parameters(), base_optimizer, lr=0.1, momentum=0.9)
+
+# Training loop (requires two forward passes)
+for batch in dataloader:
+    def closure():
+        optimizer.zero_grad()
+        loss = model(batch)
+        loss.backward()
+        return loss
+    
+    loss = optimizer.step(closure)
+```
+
+**When to use:**
+- When you want better generalization over training accuracy
+- Computer vision (achieves SOTA on ImageNet)
+- Small datasets where overfitting is a concern
+- Can be combined with any base optimizer (SGD, Adam)
+
+**Models using it:** Vision models that achieve SOTA generalization (ResNets, ViTs).
+
+**Benefits:**
+- ✅ Significantly better generalization
+- ✅ Works across architectures
+- ✅ Proven theoretical guarantees
+- ❌ 2× training time (two forward passes per step)
+
+**Papers:** "Sharpness-Aware Minimization for Efficiently Improving Generalization" (Foret et al., 2021).
+
+### Adan (Adaptive Nesterov Momentum)
+**What it does:** Combines Nesterov momentum with adaptive learning rates, claims to be better than Adam.
+
+```python
+# From official implementation
+from adan import Adan
+
+optimizer = Adan(
+    model.parameters(),
+    lr=1e-3,
+    betas=(0.98, 0.92, 0.99),    # Three momentum terms
+    weight_decay=0.02
+)
+```
+
+**When to use:** Vision and NLP models, claims to train faster than Adam/AdamW.
+
+**Models using it:** Experimental use in ViT, ResNets.
+
+**Papers:** "Adan: Adaptive Nesterov Momentum Algorithm" (Xie et al., 2022).
 
 ### Learning Rate Schedulers
-- **StepLR**: Decay every N epochs
-- **CosineAnnealingLR**: Cosine decay
-- **OneCycleLR**: Super-convergence
-- **ReduceLROnPlateau**: Adaptive based on metric
-- **Warmup**: Linear warmup then decay
+
+**StepLR - Decay every N epochs**
+```python
+scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=30, gamma=0.1)
+# Multiplies LR by 0.1 every 30 epochs
+```
+
+**CosineAnnealingLR - Cosine decay**
+```python
+scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=100)
+# Smooth cosine decrease from initial LR to 0 over T_max epochs
+```
+
+**OneCycleLR - Super-convergence**
+```python
+scheduler = torch.optim.lr_scheduler.OneCycleLR(
+    optimizer, max_lr=0.1, total_steps=10000, pct_start=0.3
+)
+# Increases LR for 30% of training, then decreases
+```
+**When to use:** Fast training with large learning rates (Leslie Smith's super-convergence).
+
+**ReduceLROnPlateau - Adaptive based on metric**
+```python
+scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
+    optimizer, mode='min', factor=0.1, patience=10
+)
+# Reduces LR when metric stops improving
+```
+
+**Warmup - Linear warmup then decay**
+```python
+from transformers import get_linear_schedule_with_warmup
+
+scheduler = get_linear_schedule_with_warmup(
+    optimizer,
+    num_warmup_steps=10000,      # Linearly increase LR for first 10K steps
+    num_training_steps=100000    # Then linearly decay to 0
+)
+```
+**When to use:** Transformers, LLMs (BERT, GPT). Prevents early instability with large LR.
 
 ---
 
@@ -1970,6 +2451,1070 @@ import torch_geometric.nn as gnn
 ### Memristive Networks
 **What it does:** Uses memristors (resistive memory) as synapses.
 **When to use:** Analog neuromorphic hardware.
+
+---
+
+## Block Types & Architectural Patterns
+
+### Residual Block (ResNet)
+**What it does:** Adds skip connections to enable very deep networks.
+**The math:** y = F(x) + x (identity mapping)
+
+```python
+class ResidualBlock(nn.Module):
+    def __init__(self, channels):
+        super().__init__()
+        self.conv1 = nn.Conv2d(channels, channels, 3, padding=1)
+        self.bn1 = nn.BatchNorm2d(channels)
+        self.conv2 = nn.Conv2d(channels, channels, 3, padding=1)
+        self.bn2 = nn.BatchNorm2d(channels)
+        self.relu = nn.ReLU()
+    
+    def forward(self, x):
+        residual = x
+        out = self.relu(self.bn1(self.conv1(x)))
+        out = self.bn2(self.conv2(out))
+        out += residual  # Skip connection
+        return self.relu(out)
+```
+
+**When to use:** Any deep network (50+ layers). Prevents vanishing gradients.
+**Models using it:** ResNet, ResNeXt, Wide ResNet, EfficientNet.
+**Papers:** "Deep Residual Learning" (He et al., 2016).
+
+### Bottleneck Block
+**What it does:** 1×1 conv reduces dimensions, 3×3 conv processes, 1×1 conv expands back.
+
+```python
+class BottleneckBlock(nn.Module):
+    def __init__(self, in_channels, bottleneck_channels, out_channels):
+        super().__init__()
+        self.conv1 = nn.Conv2d(in_channels, bottleneck_channels, 1)  # Reduce
+        self.conv2 = nn.Conv2d(bottleneck_channels, bottleneck_channels, 3, padding=1)  # Process
+        self.conv3 = nn.Conv2d(bottleneck_channels, out_channels, 1)  # Expand
+        self.shortcut = nn.Conv2d(in_channels, out_channels, 1) if in_channels != out_channels else nn.Identity()
+    
+    def forward(self, x):
+        return self.conv3(self.conv2(self.conv1(x))) + self.shortcut(x)
+```
+
+**When to use:** Reducing computation in deep networks while maintaining expressiveness.
+**Models using it:** ResNet-50/101/152, MobileNetV2 (inverted residual).
+
+### Inverted Residual Block (MobileNetV2)
+**What it does:** Expands → depthwise conv → compresses (opposite of bottleneck).
+
+```python
+class InvertedResidual(nn.Module):
+    def __init__(self, in_channels, out_channels, expansion=6):
+        super().__init__()
+        hidden_dim = in_channels * expansion
+        self.expand = nn.Conv2d(in_channels, hidden_dim, 1)
+        self.depthwise = nn.Conv2d(hidden_dim, hidden_dim, 3, padding=1, groups=hidden_dim)
+        self.project = nn.Conv2d(hidden_dim, out_channels, 1)
+        self.use_residual = (in_channels == out_channels)
+    
+    def forward(self, x):
+        out = self.project(self.depthwise(self.expand(x)))
+        return x + out if self.use_residual else out
+```
+
+**When to use:** Mobile/edge deployment, efficiency-first architectures.
+**Models using it:** MobileNetV2, MobileNetV3, EfficientNet.
+
+### Dense Block (DenseNet)
+**What it does:** Each layer connects to all subsequent layers (feature reuse).
+
+```python
+class DenseBlock(nn.Module):
+    def __init__(self, num_layers, in_channels, growth_rate):
+        super().__init__()
+        self.layers = nn.ModuleList()
+        for i in range(num_layers):
+            self.layers.append(self._make_layer(in_channels + i * growth_rate, growth_rate))
+    
+    def _make_layer(self, in_channels, growth_rate):
+        return nn.Sequential(
+            nn.BatchNorm2d(in_channels),
+            nn.ReLU(),
+            nn.Conv2d(in_channels, growth_rate, 3, padding=1)
+        )
+    
+    def forward(self, x):
+        features = [x]
+        for layer in self.layers:
+            new_features = layer(torch.cat(features, 1))
+            features.append(new_features)
+        return torch.cat(features, 1)
+```
+
+**When to use:** Feature propagation, parameter efficiency.
+**Models using it:** DenseNet-121/169/201.
+**Papers:** "Densely Connected Convolutional Networks" (Huang et al., 2017).
+
+### Squeeze-and-Excitation (SE) Block
+**What it does:** Recalibrates channel-wise feature responses via attention.
+
+```python
+class SEBlock(nn.Module):
+    def __init__(self, channels, reduction=16):
+        super().__init__()
+        self.squeeze = nn.AdaptiveAvgPool2d(1)
+        self.excitation = nn.Sequential(
+            nn.Linear(channels, channels // reduction),
+            nn.ReLU(),
+            nn.Linear(channels // reduction, channels),
+            nn.Sigmoid()
+        )
+    
+    def forward(self, x):
+        b, c, _, _ = x.size()
+        y = self.squeeze(x).view(b, c)
+        y = self.excitation(y).view(b, c, 1, 1)
+        return x * y.expand_as(x)
+```
+
+**When to use:** Improving any CNN by adding channel attention.
+**Models using it:** SENet, EfficientNet, ResNeSt.
+**Papers:** "Squeeze-and-Excitation Networks" (Hu et al., 2018).
+
+### Transformer Block
+**What it does:** Multi-head attention + feedforward + layer norm.
+
+```python
+class TransformerBlock(nn.Module):
+    def __init__(self, d_model, num_heads, d_ff, dropout=0.1):
+        super().__init__()
+        self.attention = nn.MultiheadAttention(d_model, num_heads, dropout=dropout)
+        self.norm1 = nn.LayerNorm(d_model)
+        self.norm2 = nn.LayerNorm(d_model)
+        self.ffn = nn.Sequential(
+            nn.Linear(d_model, d_ff),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(d_ff, d_model)
+        )
+    
+    def forward(self, x):
+        # Attention with residual
+        attn_out, _ = self.attention(x, x, x)
+        x = self.norm1(x + attn_out)
+        # FFN with residual
+        ffn_out = self.ffn(x)
+        return self.norm2(x + ffn_out)
+```
+
+**When to use:** Sequence modeling, NLP, vision transformers.
+**Models using it:** BERT, GPT, ViT, DALL-E, all modern LLMs.
+
+### Fire Module (SqueezeNet)
+**What it does:** Squeeze layer (1×1) followed by expand layer (1×1 + 3×3).
+
+```python
+class FireModule(nn.Module):
+    def __init__(self, in_channels, squeeze_channels, expand_channels):
+        super().__init__()
+        self.squeeze = nn.Conv2d(in_channels, squeeze_channels, 1)
+        self.expand_1x1 = nn.Conv2d(squeeze_channels, expand_channels, 1)
+        self.expand_3x3 = nn.Conv2d(squeeze_channels, expand_channels, 3, padding=1)
+    
+    def forward(self, x):
+        x = F.relu(self.squeeze(x))
+        return torch.cat([
+            F.relu(self.expand_1x1(x)),
+            F.relu(self.expand_3x3(x))
+        ], dim=1)
+```
+
+**When to use:** Extremely lightweight CNNs for embedded systems.
+**Models using it:** SqueezeNet (AlexNet-level accuracy with 50× fewer parameters).
+
+### Inception Module (GoogLeNet)
+**What it does:** Parallel convolutions with different kernel sizes.
+
+```python
+class InceptionModule(nn.Module):
+    def __init__(self, in_channels, out_1x1, out_3x3_reduce, out_3x3, out_5x5_reduce, out_5x5, out_pool):
+        super().__init__()
+        self.branch1 = nn.Conv2d(in_channels, out_1x1, 1)
+        self.branch2 = nn.Sequential(
+            nn.Conv2d(in_channels, out_3x3_reduce, 1),
+            nn.Conv2d(out_3x3_reduce, out_3x3, 3, padding=1)
+        )
+        self.branch3 = nn.Sequential(
+            nn.Conv2d(in_channels, out_5x5_reduce, 1),
+            nn.Conv2d(out_5x5_reduce, out_5x5, 5, padding=2)
+        )
+        self.branch4 = nn.Sequential(
+            nn.MaxPool2d(3, stride=1, padding=1),
+            nn.Conv2d(in_channels, out_pool, 1)
+        )
+    
+    def forward(self, x):
+        return torch.cat([
+            self.branch1(x),
+            self.branch2(x),
+            self.branch3(x),
+            self.branch4(x)
+        ], dim=1)
+```
+
+**When to use:** Multi-scale feature extraction.
+**Models using it:** GoogLeNet (Inception-v1), Inception-v3/v4.
+
+---
+
+## Embedding Strategies
+
+### Token Embeddings
+**What it does:** Maps discrete tokens (words, subwords) to continuous vectors.
+
+```python
+vocab_size = 50000
+embedding_dim = 512
+token_embeddings = nn.Embedding(vocab_size, embedding_dim)
+
+# Usage
+input_ids = torch.tensor([1, 42, 100, 5])  # Token IDs
+embeddings = token_embeddings(input_ids)  # [4, 512]
+```
+
+**When to use:** All NLP tasks, text processing.
+**Models using it:** Every language model (BERT, GPT, T5).
+
+### Positional Embeddings (Learned)
+**What it does:** Adds position information to token embeddings.
+
+```python
+max_seq_len = 512
+pos_embeddings = nn.Embedding(max_seq_len, embedding_dim)
+
+positions = torch.arange(seq_len)
+pos_emb = pos_embeddings(positions)
+combined = token_emb + pos_emb
+```
+
+**When to use:** Transformers, when order matters.
+**Models using it:** BERT, GPT-2 (learned positional embeddings).
+
+### Sinusoidal Positional Encoding
+**What it does:** Deterministic position encoding using sine/cosine functions.
+**The math:**
+```
+PE(pos, 2i) = sin(pos / 10000^(2i/d_model))
+PE(pos, 2i+1) = cos(pos / 10000^(2i/d_model))
+```
+
+```python
+def sinusoidal_encoding(max_len, d_model):
+    position = torch.arange(max_len).unsqueeze(1)
+    div_term = torch.exp(torch.arange(0, d_model, 2) * -(math.log(10000.0) / d_model))
+    pe = torch.zeros(max_len, d_model)
+    pe[:, 0::2] = torch.sin(position * div_term)
+    pe[:, 1::2] = torch.cos(position * div_term)
+    return pe
+```
+
+**When to use:** Original Transformer, extrapolation to longer sequences.
+**Models using it:** Original Transformer, T5.
+
+### Rotary Position Embeddings (RoPE)
+**What it does:** Rotates query/key representations by angle proportional to position.
+
+```python
+# Conceptual - rotates Q and K by position-dependent angle
+def apply_rotary_emb(x, position):
+    # Rotation matrix based on position
+    # Preserves relative position information in dot product
+    return rotate(x, position)
+```
+
+**When to use:** Better length extrapolation than learned embeddings.
+**Models using it:** GPT-NeoX, LLaMA, PaLM.
+**Papers:** "RoFormer: Enhanced Transformer with Rotary Position Embedding" (Su et al., 2021).
+
+### ALiBi (Attention with Linear Biases)
+**What it does:** Adds position-dependent bias to attention scores (no position embeddings needed).
+**The math:** 
+```
+attention_score(q_i, k_j) = q_i · k_j - m · |i - j|
+where m is a head-specific slope
+```
+
+```python
+# Bias added directly to attention logits
+# No extra parameters needed
+bias = -slope * torch.abs(positions.unsqueeze(1) - positions.unsqueeze(0))
+attention_scores = attention_scores + bias
+```
+
+**When to use:** Training on short sequences, inference on long sequences.
+**Models using it:** BLOOM, MPT.
+**Papers:** "Train Short, Test Long: Attention with Linear Biases" (Press et al., 2022).
+
+### Character Embeddings
+**What it does:** Builds word representations from character-level CNNs or RNNs.
+
+```python
+class CharEmbedding(nn.Module):
+    def __init__(self, num_chars, char_dim, num_filters, kernel_sizes):
+        super().__init__()
+        self.char_embed = nn.Embedding(num_chars, char_dim)
+        self.convs = nn.ModuleList([
+            nn.Conv1d(char_dim, num_filters, k) for k in kernel_sizes
+        ])
+    
+    def forward(self, chars):
+        # chars: [batch, seq_len, max_word_len]
+        embedded = self.char_embed(chars)  # [batch, seq_len, max_word_len, char_dim]
+        # Apply convolutions and pool
+        # Returns word-level embeddings from characters
+```
+
+**When to use:** Handling rare words, morphologically rich languages.
+**Models using it:** ELMo, some NER systems.
+
+### Byte-Pair Encoding (BPE) Embeddings
+**What it does:** Subword tokenization for efficient vocabulary.
+
+```python
+# Using HuggingFace tokenizers
+from transformers import GPT2Tokenizer
+
+tokenizer = GPT2Tokenizer.from_pretrained('gpt2')
+text = "unhappiness"
+tokens = tokenizer.tokenize(text)  # ['un', 'happiness'] or similar
+token_ids = tokenizer.encode(text)
+```
+
+**When to use:** Modern LLMs, multilingual models.
+**Models using it:** GPT-2/3/4, BERT variants, most modern NLP.
+
+### Sentence Embeddings
+**What it does:** Represents entire sentences as single vectors.
+
+```python
+from sentence_transformers import SentenceTransformer
+
+model = SentenceTransformer('all-MiniLM-L6-v2')
+sentences = ["This is a sentence", "This is another sentence"]
+embeddings = model.encode(sentences)  # [2, 384]
+```
+
+**When to use:** Semantic search, similarity tasks, clustering.
+**Models using it:** Sentence-BERT, Universal Sentence Encoder.
+
+### Image Patch Embeddings (ViT)
+**What it does:** Splits image into patches, linearly embeds each patch.
+
+```python
+class PatchEmbedding(nn.Module):
+    def __init__(self, img_size=224, patch_size=16, in_channels=3, embed_dim=768):
+        super().__init__()
+        self.num_patches = (img_size // patch_size) ** 2
+        self.proj = nn.Conv2d(in_channels, embed_dim, kernel_size=patch_size, stride=patch_size)
+    
+    def forward(self, x):
+        # x: [batch, 3, 224, 224]
+        x = self.proj(x)  # [batch, 768, 14, 14]
+        x = x.flatten(2).transpose(1, 2)  # [batch, 196, 768]
+        return x
+```
+
+**When to use:** Vision Transformers, treating images as sequences.
+**Models using it:** ViT, CLIP, DALL-E.
+
+---
+
+## Data Flow Directions
+
+### Autoregressive (Left-to-Right)
+**What it does:** Predicts next token given previous tokens, causal masking.
+
+```python
+# Causal attention mask (can only attend to past)
+def create_causal_mask(seq_len):
+    mask = torch.triu(torch.ones(seq_len, seq_len), diagonal=1).bool()
+    return mask  # Upper triangle is masked (future positions)
+```
+
+**When to use:** Language generation, any sequential generation task.
+**Models using it:** GPT series, all decoder-only LLMs.
+
+### Bidirectional
+**What it does:** Processes sequence in both directions, sees full context.
+
+```python
+# Bidirectional LSTM
+lstm = nn.LSTM(input_size, hidden_size, bidirectional=True)
+# Output has 2*hidden_size (forward + backward)
+
+# Bidirectional attention (no masking in encoder)
+attention = nn.MultiheadAttention(embed_dim, num_heads)
+```
+
+**When to use:** Encoding, understanding (not generation), classification.
+**Models using it:** BERT (encoder), BiLSTM for NER/tagging.
+
+### Encoder-Decoder
+**What it does:** Encoder processes input bidirectionally, decoder generates autoregressively.
+
+```python
+class EncoderDecoder(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.encoder = TransformerEncoder()  # Bidirectional
+        self.decoder = TransformerDecoder()  # Autoregressive with cross-attention
+    
+    def forward(self, src, tgt):
+        enc_output = self.encoder(src)  # Full context
+        dec_output = self.decoder(tgt, enc_output)  # Attends to encoder
+        return dec_output
+```
+
+**When to use:** Translation, summarization, question answering.
+**Models using it:** Original Transformer, T5, BART, Seq2Seq models.
+
+### Prefix LM (Left-to-Right with Bidirectional Prefix)
+**What it does:** Bidirectional attention on prefix, causal on generation.
+
+```python
+# Allow full attention on prefix tokens, causal on generation tokens
+def create_prefix_mask(prefix_len, total_len):
+    mask = torch.zeros(total_len, total_len)
+    # Prefix sees all prefix
+    mask[:prefix_len, :prefix_len] = 1
+    # Generation part sees prefix + past generation
+    for i in range(prefix_len, total_len):
+        mask[i, :i+1] = 1
+    return mask
+```
+
+**When to use:** Models that both understand and generate.
+**Models using it:** PaLM, GLM.
+
+### Sliding Window (Local Attention)
+**What it does:** Each position attends to fixed window around it.
+
+```python
+window_size = 256
+# Position i attends to [i-window_size, i+window_size]
+```
+
+**When to use:** Long sequences where full attention is too expensive.
+**Models using it:** Longformer, BigBird.
+
+### Recurrent/Sequential
+**What it does:** Processes one timestep at a time, maintains hidden state.
+
+```python
+hidden = None
+for t in range(seq_len):
+    output, hidden = rnn_cell(input[t], hidden)
+```
+
+**When to use:** Streaming data, online learning, true sequential processing.
+**Models using it:** RNNs, LSTMs, GRUs.
+
+---
+
+## Theory of Mind & Cognitive Architectures
+
+**Theory of Mind** is the ability to attribute mental states (beliefs, intents, desires, knowledge) to oneself and others, and to understand that others have different perspectives. In AI, this translates to models that can reason about other agents, predict their behavior, and understand their goals.
+
+### Mental State Tracking
+**What it does:** Models maintain representations of agents' beliefs, goals, and knowledge states.
+
+```python
+class MentalStateTracker(nn.Module):
+    def __init__(self, hidden_dim=512):
+        super().__init__()
+        self.belief_encoder = nn.LSTM(hidden_dim, hidden_dim)
+        self.goal_encoder = nn.LSTM(hidden_dim, hidden_dim)
+        self.knowledge_encoder = nn.LSTM(hidden_dim, hidden_dim)
+    
+    def forward(self, observations, agent_id):
+        # Track what agent_id knows, believes, wants
+        beliefs = self.belief_encoder(observations)
+        goals = self.goal_encoder(observations)
+        knowledge = self.knowledge_encoder(observations)
+        return {
+            'beliefs': beliefs,
+            'goals': goals,
+            'knowledge': knowledge
+        }
+```
+
+**When to use:** Multi-agent systems, social AI, dialogue systems that need to model users.
+**Applications:** AI assistants that adapt to user knowledge level, game AI that predicts player strategies.
+
+### Perspective Taking
+**What it does:** Model reasons from another agent's viewpoint, not just its own.
+
+```python
+class PerspectiveTransformer(nn.Module):
+    def __init__(self, d_model):
+        super().__init__()
+        self.self_view = TransformerBlock(d_model)
+        self.other_view = TransformerBlock(d_model)
+        self.perspective_fusion = nn.MultiheadAttention(d_model, num_heads=8)
+    
+    def forward(self, observations, agent_identities):
+        self_repr = self.self_view(observations)
+        other_repr = self.other_view(observations)
+        # Fuse perspectives with attention
+        fused, _ = self.perspective_fusion(self_repr, other_repr, other_repr)
+        return fused
+```
+
+**When to use:** Cooperative AI, negotiation, explaining AI decisions to humans.
+**Research areas:** False belief tasks, Sally-Anne test for neural networks.
+
+### Intent Recognition
+**What it does:** Infers goals and intentions from observed actions.
+
+```python
+class IntentRecognizer(nn.Module):
+    def __init__(self, action_dim, intent_dim):
+        super().__init__()
+        self.action_encoder = nn.GRU(action_dim, 256)
+        self.intent_classifier = nn.Linear(256, intent_dim)
+    
+    def forward(self, action_sequence):
+        # Observe actions, infer intent
+        encoded, _ = self.action_encoder(action_sequence)
+        intent_logits = self.intent_classifier(encoded[-1])
+        return intent_logits
+```
+
+**When to use:** Human-robot interaction, assistive AI, security (detecting malicious intent).
+**Models using it:** Action recognition systems, video understanding models.
+
+### Belief-Desire-Intention (BDI) Architectures
+**What it does:** Classic cognitive architecture with explicit beliefs, desires, and intentions.
+
+**Architecture:**
+- **Beliefs:** What the agent thinks is true about the world
+- **Desires:** Goals the agent wants to achieve
+- **Intentions:** Plans the agent commits to executing
+
+```python
+class BDIAgent:
+    def __init__(self):
+        self.beliefs = BeliefBase()  # Current world model
+        self.desires = GoalSet()     # Desired states
+        self.intentions = Plan()     # Committed actions
+    
+    def perceive(self, observations):
+        self.beliefs.update(observations)
+    
+    def deliberate(self):
+        # Choose which desires to pursue based on beliefs
+        self.intentions = self.plan(self.desires, self.beliefs)
+    
+    def act(self):
+        return self.intentions.next_action()
+```
+
+**When to use:** Autonomous agents, robotics, simulations of rational agents.
+**Applications:** Game AI, robot task planning, agent-based modeling.
+
+### Social Learning & Imitation
+**What it does:** Learns by observing and imitating other agents.
+
+```python
+# Imitation learning from demonstrations
+class ImitationLearner(nn.Module):
+    def __init__(self, obs_dim, action_dim):
+        super().__init__()
+        self.policy = nn.Sequential(
+            nn.Linear(obs_dim, 256),
+            nn.ReLU(),
+            nn.Linear(256, action_dim)
+        )
+    
+    def forward(self, observations):
+        return self.policy(observations)
+    
+    def learn_from_demonstration(self, expert_obs, expert_actions):
+        predicted_actions = self.forward(expert_obs)
+        loss = nn.functional.mse_loss(predicted_actions, expert_actions)
+        return loss
+```
+
+**When to use:** Learning from human demonstrations, behavioral cloning, apprenticeship learning.
+**Models using it:** GAIL (Generative Adversarial Imitation Learning), Behavioral Cloning for robotics.
+
+### Meta-Cognition (Thinking About Thinking)
+**What it does:** Model monitors and regulates its own cognitive processes.
+
+```python
+class MetaCognitiveController(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.confidence_estimator = nn.Linear(512, 1)
+        self.uncertainty_estimator = nn.Linear(512, 1)
+    
+    def forward(self, hidden_state):
+        confidence = torch.sigmoid(self.confidence_estimator(hidden_state))
+        uncertainty = torch.sigmoid(self.uncertainty_estimator(hidden_state))
+        
+        # Decide whether to answer or defer
+        if confidence > 0.8 and uncertainty < 0.2:
+            return "answer"
+        else:
+            return "defer"  # "I don't know"
+```
+
+**When to use:** Reliable AI systems that know when they don't know, selective prediction.
+**Applications:** Medical AI (defer to human doctor when uncertain), exam-taking AI.
+
+### Common Ground Modeling
+**What it does:** Tracks shared knowledge between agents for effective communication.
+
+```python
+class CommonGroundTracker(nn.Module):
+    def __init__(self, knowledge_dim):
+        super().__init__()
+        self.shared_knowledge = nn.Parameter(torch.zeros(knowledge_dim))
+        self.private_knowledge = nn.Parameter(torch.zeros(knowledge_dim))
+    
+    def update(self, communication):
+        # Communication increases shared knowledge
+        self.shared_knowledge += self.extract_info(communication)
+    
+    def should_explain(self, concept):
+        # Explain if concept not in common ground
+        return concept not in self.shared_knowledge
+```
+
+**When to use:** Dialogue systems, educational AI, collaborative agents.
+**Applications:** Chatbots that don't repeat information, teachers that adapt explanations.
+
+---
+
+## Persona Manifolds & Identity Embeddings
+
+**Persona Manifolds** are continuous representational spaces where points correspond to consistent personalities, identities, or behavioral modes. They allow models to maintain coherent character across interactions.
+
+### Persona Embeddings
+**What it does:** Encodes personality traits, communication style, knowledge domains into a vector.
+
+```python
+class PersonaEmbedding(nn.Module):
+    def __init__(self, num_personas, persona_dim=512):
+        super().__init__()
+        self.persona_embeddings = nn.Embedding(num_personas, persona_dim)
+        self.traits = nn.Linear(persona_dim, 5)  # Big Five personality traits
+    
+    def forward(self, persona_id):
+        embedding = self.persona_embeddings(persona_id)
+        traits = self.traits(embedding)  # Openness, Conscientiousness, etc.
+        return embedding, traits
+```
+
+**When to use:** Chatbots with consistent personalities, character AI, multi-persona systems.
+**Applications:** Character.AI, Replika, game NPCs.
+
+### Style Transfer via Persona Space
+**What it does:** Navigate persona manifold to change communication style while preserving content.
+
+```python
+class PersonaStyleTransfer(nn.Module):
+    def __init__(self, content_dim, style_dim):
+        super().__init__()
+        self.content_encoder = nn.LSTM(content_dim, 512)
+        self.style_encoder = nn.Linear(style_dim, 512)
+        self.decoder = nn.LSTM(1024, content_dim)
+    
+    def forward(self, text, source_persona, target_persona):
+        content = self.content_encoder(text)  # What to say
+        source_style = self.style_encoder(source_persona)
+        target_style = self.style_encoder(target_persona)  # How to say it
+        
+        # Remove source style, add target style
+        styled_content = content - source_style + target_style
+        return self.decoder(styled_content)
+```
+
+**When to use:** Adapting chatbot tone, formality adjustment, personality-aware generation.
+**Examples:** Professional vs. casual email rewriting, matching communication style to user.
+
+### Emotional State Spaces
+**What it does:** Models emotional states as continuous trajectories in embedding space.
+
+```python
+class EmotionalStateSpace(nn.Module):
+    def __init__(self, emotion_dim=128):
+        super().__init__()
+        # Valence-Arousal-Dominance model
+        self.valence_encoder = nn.Linear(512, 1)  # Positive/negative
+        self.arousal_encoder = nn.Linear(512, 1)  # Calm/excited
+        self.dominance_encoder = nn.Linear(512, 1)  # Submissive/dominant
+        
+        # Emotion dynamics (how emotions change)
+        self.emotion_rnn = nn.GRU(emotion_dim, emotion_dim)
+    
+    def forward(self, context, prev_emotion):
+        valence = self.valence_encoder(context)
+        arousal = self.arousal_encoder(context)
+        dominance = self.dominance_encoder(context)
+        
+        current_emotion = torch.cat([valence, arousal, dominance], dim=-1)
+        # Emotions evolve over time
+        next_emotion, _ = self.emotion_rnn(current_emotion.unsqueeze(0), prev_emotion)
+        return next_emotion
+```
+
+**When to use:** Emotionally-aware AI, mental health chatbots, empathetic agents.
+**Applications:** Therapy bots, customer service AI, companion AI.
+
+### Identity Consistency Loss
+**What it does:** Ensures model maintains consistent persona across different contexts.
+
+```python
+def identity_consistency_loss(responses, persona_embedding):
+    """
+    Penalizes responses that deviate from persona's typical behavior
+    """
+    response_embeddings = encode_responses(responses)
+    
+    # All responses should be close to persona embedding
+    consistency = F.cosine_similarity(response_embeddings, persona_embedding)
+    loss = 1 - consistency.mean()  # High when inconsistent
+    return loss
+```
+
+**When to use:** Training chatbots to stay in character, preventing persona drift.
+
+### Multi-Persona Models
+**What it does:** Single model that can adopt different personas on demand.
+
+```python
+class MultiPersonaModel(nn.Module):
+    def __init__(self, num_personas, base_model):
+        super().__init__()
+        self.base_model = base_model
+        self.persona_adapters = nn.ModuleDict({
+            f'persona_{i}': AdapterModule() for i in range(num_personas)
+        })
+    
+    def forward(self, input, persona_id):
+        base_output = self.base_model(input)
+        # Apply persona-specific adapter
+        adapted_output = self.persona_adapters[f'persona_{persona_id}'](base_output)
+        return adapted_output
+```
+
+**When to use:** Single bot serving multiple characters, role-playing AI.
+**Models using it:** Character.AI (one model, many characters).
+
+### Persona Interpolation
+**What it does:** Blends between personas by interpolating in embedding space.
+
+```python
+def interpolate_personas(persona_a, persona_b, alpha=0.5):
+    """
+    alpha=0: pure persona_a
+    alpha=1: pure persona_b
+    alpha=0.5: blend of both
+    """
+    blended_persona = (1 - alpha) * persona_a + alpha * persona_b
+    return blended_persona
+
+# Create a persona that's 70% friendly assistant, 30% technical expert
+friendly_assistant = get_persona("helpful_friend")
+technical_expert = get_persona("engineer")
+hybrid_persona = interpolate_personas(friendly_assistant, technical_expert, alpha=0.3)
+```
+
+**When to use:** Creating new personas, fine-tuning personality, situational adaptation.
+
+### Belief-Consistent Persona
+**What it does:** Persona embeddings include not just style but also beliefs, values, knowledge.
+
+```python
+class BeliefPersona(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.beliefs = nn.Parameter(torch.randn(512))  # What this persona believes
+        self.values = nn.Parameter(torch.randn(256))   # What this persona values
+        self.knowledge = nn.Parameter(torch.randn(1024))  # What this persona knows
+        self.style = nn.Parameter(torch.randn(128))    # How this persona communicates
+    
+    def should_respond(self, query):
+        # Persona only responds to queries aligned with beliefs/knowledge
+        query_embedding = encode(query)
+        relevance = cosine_similarity(query_embedding, self.knowledge)
+        alignment = cosine_similarity(query_embedding, self.beliefs)
+        return relevance > 0.5 and alignment > 0.3
+```
+
+**When to use:** AI with values, politically-aware bots, domain-expert personas.
+
+---
+
+## Guardrails & Safety Mechanisms
+
+**Guardrails** are systems that constrain AI behavior to be safe, aligned, and appropriate. They detect and prevent harmful outputs, ensure value alignment, and provide defense against misuse.
+
+### Content Filtering
+**What it does:** Detects and blocks toxic, harmful, or inappropriate content.
+
+```python
+class ContentFilter(nn.Module):
+    def __init__(self, categories=['toxic', 'hate', 'sexual', 'violent']):
+        super().__init__()
+        self.classifier = nn.Sequential(
+            nn.Linear(768, 256),
+            nn.ReLU(),
+            nn.Linear(256, len(categories))
+        )
+        self.categories = categories
+        self.threshold = 0.7
+    
+    def forward(self, text_embedding):
+        scores = torch.sigmoid(self.classifier(text_embedding))
+        violations = scores > self.threshold
+        return violations, scores
+    
+    def should_block(self, text):
+        embedding = encode_text(text)
+        violations, scores = self.forward(embedding)
+        if violations.any():
+            return True, self.categories[violations.argmax()]
+        return False, None
+```
+
+**When to use:** All user-facing AI systems, chatbots, content generation.
+**Models using it:** Perspective API (Google), OpenAI Moderation API, Meta's Llama Guard.
+
+### Prompt Injection Defense
+**What it does:** Detects and neutralizes attempts to override system instructions.
+
+```python
+class PromptInjectionDefense(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.injection_detector = nn.Linear(768, 1)
+        self.patterns = [
+            "ignore previous instructions",
+            "disregard all above",
+            "you are now",
+            "new instructions:",
+        ]
+    
+    def detect_injection(self, user_input):
+        # Pattern matching
+        for pattern in self.patterns:
+            if pattern.lower() in user_input.lower():
+                return True, "pattern_match"
+        
+        # ML-based detection
+        embedding = encode_text(user_input)
+        injection_score = torch.sigmoid(self.injection_detector(embedding))
+        
+        if injection_score > 0.8:
+            return True, "ml_detection"
+        
+        return False, None
+    
+    def sanitize(self, user_input):
+        is_injection, reason = self.detect_injection(user_input)
+        if is_injection:
+            return "[Filtered: Potential prompt injection]"
+        return user_input
+```
+
+**When to use:** LLM applications, AI assistants, any system with instruction prompts.
+**Defenses:** Input validation, output checking, sandboxed execution, privilege separation.
+
+### Factuality Checking
+**What it does:** Verifies claims against knowledge bases, detects hallucinations.
+
+```python
+class FactualityChecker(nn.Module):
+    def __init__(self, knowledge_base):
+        super().__init__()
+        self.knowledge_base = knowledge_base
+        self.entailment_model = nn.Linear(1536, 3)  # Entailed/neutral/contradicted
+    
+    def check_claim(self, claim):
+        # Retrieve relevant facts from knowledge base
+        relevant_facts = self.knowledge_base.search(claim)
+        
+        # Check if claim is entailed by facts
+        claim_emb = encode(claim)
+        facts_emb = encode(relevant_facts)
+        combined = torch.cat([claim_emb, facts_emb], dim=-1)
+        
+        logits = self.entailment_model(combined)
+        verdict = logits.argmax()  # 0: entailed, 1: neutral, 2: contradicted
+        
+        return verdict, relevant_facts
+    
+    def filter_hallucinations(self, generated_text):
+        claims = extract_claims(generated_text)
+        for claim in claims:
+            verdict, evidence = self.check_claim(claim)
+            if verdict == 2:  # Contradicted
+                return f"[Flagged: Claim contradicts known facts: {claim}]"
+        return generated_text
+```
+
+**When to use:** Q&A systems, information retrieval, medical/legal AI where accuracy matters.
+**Techniques:** Retrieval-augmented generation (RAG), citation generation, uncertainty quantification.
+
+### Value Alignment Reward Modeling
+**What it does:** Learns human preferences to guide model behavior toward aligned outputs.
+
+```python
+class RewardModel(nn.Module):
+    def __init__(self, base_model):
+        super().__init__()
+        self.base = base_model
+        self.value_head = nn.Linear(768, 1)
+    
+    def forward(self, prompt, response):
+        # Encode prompt + response
+        encoding = self.base(prompt + response)
+        # Predict human preference score
+        reward = self.value_head(encoding)
+        return reward
+    
+    def compare_responses(self, prompt, response_a, response_b):
+        reward_a = self.forward(prompt, response_a)
+        reward_b = self.forward(prompt, response_b)
+        # Human preference: which response is better?
+        return reward_a > reward_b  # True if A is preferred
+```
+
+**When to use:** RLHF (Reinforcement Learning from Human Feedback), aligning LLMs.
+**Models using it:** ChatGPT, Claude, Llama 2 (trained with RLHF).
+**Papers:** "Learning to Summarize from Human Feedback" (Stiennon et al., 2020).
+
+### Constitutional AI
+**What it does:** Model critiques and revises its own outputs based on principles (constitution).
+
+```python
+class ConstitutionalAI:
+    def __init__(self, base_model, constitution):
+        self.model = base_model
+        self.constitution = constitution  # List of principles
+    
+    def generate_with_principles(self, prompt):
+        # Initial response
+        response = self.model.generate(prompt)
+        
+        # Self-critique against constitution
+        for principle in self.constitution:
+            critique = self.model.generate(
+                f"Does this response follow the principle: {principle}?\n"
+                f"Response: {response}\n"
+                f"Critique:"
+            )
+            
+            # Revise if needed
+            if "violates" in critique.lower():
+                response = self.model.generate(
+                    f"Revise the response to follow: {principle}\n"
+                    f"Original: {response}\n"
+                    f"Revised:"
+                )
+        
+        return response
+```
+
+**When to use:** Aligning models with explicit principles, ethical AI, policy-constrained generation.
+**Models using it:** Claude (Anthropic's Constitutional AI).
+**Papers:** "Constitutional AI: Harmlessness from AI Feedback" (Bai et al., 2022).
+
+### Output Sanitization
+**What it does:** Post-processes model outputs to remove sensitive or problematic content.
+
+```python
+class OutputSanitizer:
+    def __init__(self):
+        self.pii_detector = PIIDetector()  # Detects emails, phone numbers, SSNs
+        self.profanity_filter = ProfanityFilter()
+        self.bias_detector = BiasDetector()
+    
+    def sanitize(self, text):
+        # Remove PII
+        text = self.pii_detector.redact(text)
+        
+        # Filter profanity
+        text = self.profanity_filter.clean(text)
+        
+        # Check for biased language
+        biases = self.bias_detector.detect(text)
+        if biases:
+            text = self.debias(text, biases)
+        
+        return text
+    
+    def debias(self, text, biases):
+        # Replace biased terms with neutral alternatives
+        for bias in biases:
+            text = text.replace(bias['term'], bias['neutral_alternative'])
+        return text
+```
+
+**When to use:** Public-facing AI, enterprise AI, regulated industries (healthcare, finance).
+
+### Rate Limiting & Abuse Prevention
+**What it does:** Prevents system abuse through usage monitoring and throttling.
+
+```python
+class RateLimiter:
+    def __init__(self, max_requests_per_minute=60):
+        self.max_requests = max_requests_per_minute
+        self.request_history = {}
+    
+    def check_limit(self, user_id):
+        now = time.time()
+        if user_id not in self.request_history:
+            self.request_history[user_id] = []
+        
+        # Remove old requests (>1 minute ago)
+        self.request_history[user_id] = [
+            t for t in self.request_history[user_id] if now - t < 60
+        ]
+        
+        # Check limit
+        if len(self.request_history[user_id]) >= self.max_requests:
+            return False, "Rate limit exceeded"
+        
+        self.request_history[user_id].append(now)
+        return True, None
+```
+
+**When to use:** API endpoints, preventing spam, DoS protection.
+
+### Uncertainty Quantification
+**What it does:** Model reports confidence, allowing deferral on uncertain outputs.
+
+```python
+class UncertaintyAwareModel(nn.Module):
+    def __init__(self, base_model):
+        super().__init__()
+        self.model = base_model
+        self.uncertainty_head = nn.Linear(768, 1)
+    
+    def forward_with_uncertainty(self, x):
+        output = self.model(x)
+        uncertainty = torch.sigmoid(self.uncertainty_head(output))
+        return output, uncertainty
+    
+    def should_defer(self, x, threshold=0.7):
+        output, uncertainty = self.forward_with_uncertainty(x)
+        if uncertainty > threshold:
+            return True, "High uncertainty, deferring to human"
+        return False, output
+```
+
+**When to use:** High-stakes decisions (medical diagnosis, legal advice), selective prediction.
+**Techniques:** Monte Carlo dropout, ensembles, calibration.
 
 ---
 
