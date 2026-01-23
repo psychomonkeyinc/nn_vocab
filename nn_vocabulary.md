@@ -842,57 +842,138 @@ where D_t is causal decay matrix
 ## Normalization Techniques
 
 ### Batch Normalization (BatchNorm)
-**What it does:** Normalizes across batch dimension.
-```python
-nn.BatchNorm2d(num_features=64)
+**What it does:** Normalizes activations across batch dimension. Reduces internal covariate shift.
+**The math:**
 ```
-**When to use:** CNNs, large batch training.
-**Issues:** Batch size dependent.
-**Papers:** "Batch Normalization" (Ioffe & Szegedy, 2015).
+μ_B = (1/m)Σx_i  # Batch mean
+σ²_B = (1/m)Σ(x_i - μ_B)²  # Batch variance
+x̂ = (x - μ_B) / √(σ²_B + ε)  # Normalize
+y = γx̂ + β  # Scale and shift (learnable)
+```
+```python
+nn.BatchNorm2d(num_features=64, eps=1e-5, momentum=0.1, affine=True)
+```
+**When to use:** CNNs with large batches (>16), most computer vision models.
+**Use cases:** ResNet, VGG, most CNNs, helps training stability and speed.
+**Hyperparameters:**
+- `eps`: Epsilon for numerical stability (1e-5 default, 1e-3 for FP16)
+- `momentum`: Running statistics momentum (0.1 default, higher = more stable)
+- `affine`: Learn γ and β (True default)
+**Issues:** Batch size dependent (fails with batch=1), different behavior train/test.
+**Models using it:** ResNet, DenseNet, VGG, Inception, most CNNs.
+**Papers:** "Batch Normalization: Accelerating Deep Network Training" (Ioffe & Szegedy, 2015).
 
 ### Layer Normalization (LayerNorm)
-**What it does:** Normalizes across feature dimension.
-```python
-nn.LayerNorm(normalized_shape=512)
+**What it does:** Normalizes across feature dimension per sample. Batch-independent.
+**The math:**
 ```
-**When to use:** Transformers, RNNs, small batches.
+μ = (1/d)Σx_i  # Mean across features (per sample)
+σ² = (1/d)Σ(x_i - μ)²  # Variance across features
+x̂ = (x - μ) / √(σ² + ε)
+y = γx̂ + β  # Scale and shift
+```
+```python
+nn.LayerNorm(normalized_shape=512, eps=1e-5, elementwise_affine=True)
+```
+**When to use:** [Transformers](#transformers-complete-architecture), RNNs, any model with small/variable batch sizes.
+**Use cases:** BERT, GPT, T5, all transformers, RNNs/LSTMs, online learning.
+**Hyperparameters:**
+- `normalized_shape`: Shape to normalize over (often [d_model])
+- `eps`: Numerical stability (1e-5 default, 1e-6 for transformers)
+- `elementwise_affine`: Learn γ and β (True default)
+**Models using it:** All [Transformers](#transformers-complete-architecture) ([BERT](#bert-bidirectional-encoder-representations-from-transformers), [GPT](#gpt-generative-pre-trained-transformer), [T5](#t5-text-to-text-transfer-transformer)), LSTMs, GRUs.
 **Papers:** "Layer Normalization" (Ba et al., 2016).
 
 ### Instance Normalization
-**What it does:** Normalizes per sample, per channel.
+**What it does:** Normalizes per sample, per channel. Each instance and channel normalized independently.
+**The math:** Same as [BatchNorm](#batch-normalization-batchnorm) but statistics computed per instance, per channel
 ```python
-nn.InstanceNorm2d(num_features=64)
+nn.InstanceNorm2d(num_features=64, eps=1e-5, affine=False)
 ```
-**When to use:** Style transfer, GANs.
+**When to use:** Style transfer, GANs, when instance appearance should be normalized independently.
+**Use cases:** Neural style transfer, CycleGAN, image-to-image translation.
+**Hyperparameters:**
+- `eps`: Numerical stability (1e-5 default)
+- `affine`: Usually False for style transfer
+**Models using it:** Style transfer networks, CycleGAN, Pix2Pix, artistic style models.
+**Papers:** "Instance Normalization" (Ulyanov et al., 2016).
 
 ### Group Normalization
-**What it does:** Divides channels into groups, normalizes within groups.
-```python
-nn.GroupNorm(num_groups=8, num_channels=64)
+**What it does:** Divides channels into groups, normalizes within each group. Batch-independent like [LayerNorm](#layer-normalization-layernorm).
+**The math:**
 ```
-**When to use:** Small batch sizes, video models.
+Split C channels into G groups
+Normalize within each group (like LayerNorm per group)
+```
+```python
+nn.GroupNorm(num_groups=8, num_channels=64, eps=1e-5, affine=True)
+```
+**When to use:** Small batch sizes, video models, when [BatchNorm](#batch-normalization-batchnorm) fails.
+**Use cases:** Object detection (Mask R-CNN), video understanding, batch size 1-2.
+**Hyperparameters:**
+- `num_groups`: Number of groups (8 or 32 typical, must divide num_channels)
+- `eps`: Numerical stability (1e-5 default)
+**Special cases:** num_groups=1 → [LayerNorm](#layer-normalization-layernorm), num_groups=num_channels → [InstanceNorm](#instance-normalization)
+**Models using it:** Mask R-CNN, video models, models with small batches.
 **Papers:** "Group Normalization" (Wu & He, 2018).
 
 ### RMS Normalization (RMSNorm)
-**What it does:** Simpler LayerNorm without mean centering.
-```python
-# x / sqrt(mean(x^2) + eps)
+**What it does:** Simpler than [LayerNorm](#layer-normalization-layernorm), no mean centering. Just rescales by RMS.
+**The math:**
 ```
-**When to use:** LLMs (LLaMA), faster than LayerNorm.
+RMS(x) = √((1/d)Σx²)
+y = x / (RMS(x) + ε) · γ  # No mean subtraction, no β
+```
+```python
+class RMSNorm(nn.Module):
+    def __init__(self, dim, eps=1e-6):
+        super().__init__()
+        self.eps = eps
+        self.weight = nn.Parameter(torch.ones(dim))
+    
+    def forward(self, x):
+        rms = torch.sqrt(torch.mean(x ** 2, dim=-1, keepdim=True) + self.eps)
+        return x / rms * self.weight
+```
+**When to use:** Large language models, when you want faster than [LayerNorm](#layer-normalization-layernorm).
+**Use cases:** LLaMA, modern LLMs prioritizing speed, efficient transformers.
+**Hyperparameters:**
+- `eps`: Numerical stability (1e-6 typical for LLMs)
+**Advantage:** ~10-20% faster than [LayerNorm](#layer-normalization-layernorm), fewer operations.
+**Models using it:** [LLaMA](#llama-large-language-model-meta-ai), Gopher, Chinchilla, modern efficient LLMs.
+**Papers:** "Root Mean Square Layer Normalization" (Zhang & Sennrich, 2019).
 
 ### Weight Normalization
-**What it does:** Reparameterizes weights as direction × magnitude.
-```python
-nn.utils.weight_norm(layer)
+**What it does:** Reparameterizes weight matrix as direction × magnitude. Normalizes weight vectors.
+**The math:**
 ```
-**When to use:** GANs, RL.
+w = g · v / ||v||  # g is magnitude (scalar), v is direction (vector)
+```
+```python
+layer = nn.Linear(512, 256)
+layer = nn.utils.weight_norm(layer, name='weight', dim=0)
+```
+**When to use:** GANs, reinforcement learning, alternative to [BatchNorm](#batch-normalization-batchnorm).
+**Use cases:** GAN generators, RL policy networks, when batch normalization isn't suitable.
+**Models using it:** Some GAN variants, RL algorithms.
+**Papers:** "Weight Normalization" (Salimans & Kingma, 2016).
 
 ### Spectral Normalization
-**What it does:** Constrains weight matrix spectral norm.
-```python
-nn.utils.spectral_norm(layer)
+**What it does:** Constrains spectral norm (largest singular value) of weight matrices. Lipschitz constraint.
+**The math:**
 ```
-**When to use:** GAN discriminators (stabilization).
+W_SN = W / σ(W)  # σ(W) is largest singular value
+```
+```python
+layer = nn.Linear(512, 256)
+layer = nn.utils.spectral_norm(layer, n_power_iterations=1)
+```
+**When to use:** GAN discriminators for training stabilization.
+**Use cases:** SNGAN, BigGAN, improving GAN training stability.
+**Hyperparameters:**
+- `n_power_iterations`: Iterations to compute spectral norm (1 default, more = accurate)
+**Models using it:** Spectral Normalization GAN (SNGAN), BigGAN, stable GAN training.
+**Papers:** "Spectral Normalization for GANs" (Miyato et al., 2018).
 
 ---
 
@@ -911,52 +992,120 @@ nn.LeakyReLU(negative_slope=0.01)
 **When to use:** Prevent dead neurons.
 
 ### PReLU (Parametric ReLU)
+**What it does:** [ReLU](#relu-rectified-linear-unit) with learnable negative slope per channel.
+**The math:** f(x) = max(0, x) + a·min(0, x) where a is learned
 ```python
-nn.PReLU()  # Learnable slope
+nn.PReLU(num_parameters=1, init=0.25)  # num_parameters: 1 (shared) or num_channels
 ```
+**When to use:** When you want to learn the negative slope instead of fixing it.
+**Use cases:** Deep CNNs, when [Leaky ReLU](#leaky-relu) helps but optimal slope is unknown.
+**Hyperparameters:**
+- `num_parameters`: 1 (single α for all channels) or C (per-channel α)
+- `init`: Initial value for α (0.25 default)
+**Models using it:** Some ResNet variants, image classification models.
 
 ### ELU (Exponential Linear Unit)
+**What it does:** Smooth activation with negative values, pushes mean activations closer to zero.
+**The math:** f(x) = x if x > 0 else α(e^x - 1)
 ```python
-nn.ELU(alpha=1.0)
+nn.ELU(alpha=1.0, inplace=False)
 ```
-**When to use:** Smoother gradients than ReLU.
+**When to use:** Want smoother gradients than [ReLU](#relu-rectified-linear-unit), especially for deep networks.
+**Use cases:** Deep CNNs, networks with many layers, when [ReLU](#relu-rectified-linear-unit) causes dead neurons.
+**Hyperparameters:**
+- `alpha`: Scaling for negative values (1.0 default, controls negative saturation)
+**Models using it:** Some deep CNNs, experimental architectures.
+**Papers:** "Fast and Accurate Deep Network Learning by ELU" (Clevert et al., 2016).
 
 ### SELU (Scaled ELU)
+**What it does:** Self-normalizing activation that maintains mean≈0 and variance≈1 through layers. Special case of [ELU](#elu-exponential-linear-unit).
+**The math:** f(x) = λx if x > 0 else λα(e^x - 1) where λ≈1.0507, α≈1.6733
 ```python
-nn.SELU()
+nn.SELU(inplace=False)  # Fixed λ and α for self-normalization
 ```
-**When to use:** Self-normalizing networks.
+**When to use:** Self-normalizing networks (SNNs), when you want to avoid [Batch Normalization](#normalization-techniques).
+**Use cases:** Deep MLPs, FNNs where batch norm is problematic (small batches, online learning).
+**Requirements:** Must use with `lecun_normal` weight initialization and [Alpha Dropout](#regularization-techniques).
+**Models using it:** Self-normalizing neural networks for tabular data.
 **Papers:** "Self-Normalizing Neural Networks" (Klambauer et al., 2017).
 
 ### GELU (Gaussian Error Linear Unit)
+**What it does:** Smooth, non-monotonic activation combining properties of [ReLU](#relu-rectified-linear-unit) and dropout. Weighs input by its percentile.
+**The math:** f(x) = x·Φ(x) where Φ(x) is cumulative distribution function of standard normal
 ```python
-nn.GELU()  # x * Φ(x)
+nn.GELU(approximate='none')  # 'none' for exact, 'tanh' for fast approximation
 ```
-**When to use:** Transformers (BERT, GPT).
+**Approximation:** f(x) ≈ 0.5x(1 + tanh[√(2/π)(x + 0.044715x³)])
+**When to use:** [Transformers](#transformers-complete-architecture), modern NLP models, vision transformers.
+**Use cases:** BERT, GPT, ViT, any transformer-based model.
+**Hyperparameters:**
+- `approximate`: 'none' (exact but slower) or 'tanh' (fast approximation)
+**Models using it:** [BERT](#bert-bidirectional-encoder-representations-from-transformers), [GPT](#gpt-generative-pre-trained-transformer), [T5](#t5-text-to-text-transfer-transformer), ViT, most transformers.
+**Papers:** "Gaussian Error Linear Units" (Hendrycks & Gimpel, 2016).
 
 ### SiLU / Swish
+**What it does:** Smooth, non-monotonic activation. Self-gated version of identity (x·σ(x)).
+**The math:** f(x) = x·sigmoid(βx) where β=1 for SiLU/Swish-1
 ```python
-nn.SiLU()  # x * sigmoid(x)
+nn.SiLU(inplace=False)  # Same as Swish with β=1
+# Or manually: x * torch.sigmoid(x)
 ```
-**When to use:** EfficientNet, modern CNNs.
+**When to use:** Modern CNNs, MobileNets, EfficientNet, better than [ReLU](#relu-rectified-linear-unit) in many vision tasks.
+**Use cases:** EfficientNet, MobileNetV3, modern CNN architectures, mobile/edge models.
+**Hyperparameters:**
+- `β`: Sigmoid scaling (1.0 for SiLU, learnable in original Swish)
+**Models using it:** EfficientNet, MobileNetV3, YOLOv5, many modern CNNs.
+**Papers:** "Searching for Activation Functions" (Ramachandran et al., 2017).
 
 ### Mish
+**What it does:** Smooth, non-monotonic activation similar to [Swish](#silu--swish) but slightly smoother.
+**The math:** f(x) = x·tanh(softplus(x)) = x·tanh(ln(1 + e^x))
 ```python
-# x * tanh(softplus(x))
+class Mish(nn.Module):
+    def forward(self, x):
+        return x * torch.tanh(F.softplus(x))
 ```
-**When to use:** Smoother than ReLU/Swish.
+**When to use:** When you want smoother than [ReLU](#relu-rectified-linear-unit)/[Swish](#silu--swish), experimental improvements in CNNs.
+**Use cases:** Object detection, image classification, experimental architectures.
+**Models using it:** YOLOv4, some experimental CNN variants.
+**Papers:** "Mish: A Self Regularized Non-Monotonic Activation Function" (Misra, 2019).
 
 ### GLU (Gated Linear Unit)
+**What it does:** Gating mechanism that allows network to control information flow. Splits input and gates one half with sigmoid of other.
+**The math:** GLU(x) = (xW + b) ⊗ σ(xV + c)
 ```python
-# x * sigmoid(gate)
+class GLU(nn.Module):
+    def __init__(self, dim):
+        super().__init__()
+        self.linear = nn.Linear(dim, dim)
+        self.gate = nn.Linear(dim, dim)
+    
+    def forward(self, x):
+        return self.linear(x) * torch.sigmoid(self.gate(x))
 ```
-**When to use:** Language models, gating mechanisms.
+**When to use:** Language models, [Transformers](#transformers-complete-architecture) FFN, when gating helps control information flow.
+**Use cases:** GPT-2 (in FFN with variants), language modeling, gated networks.
+**Variants:**
+- **ReGLU:** Gates with [ReLU](#relu-rectified-linear-unit) (linear(x) * relu(gate(x)))
+- **SwiGLU:** Gates with [SiLU](#silu--swish) (used in [LLaMA](#llama-large-language-model-meta-ai), PaLM)
+- **GeGLU:** Gates with [GELU](#gelu-gaussian-error-linear-unit)
+**Models using it:** GPT-2/3 variants, [LLaMA](#llama-large-language-model-meta-ai) (SwiGLU), PaLM (SwiGLU).
+**Papers:** "Language Modeling with Gated Convolutional Networks" (Dauphin et al., 2017).
 
 ### Softmax
+**What it does:** Converts logits to probability distribution. Exponentiates and normalizes.
+**The math:** softmax(x_i) = e^(x_i) / Σ_j e^(x_j)
 ```python
-nn.Softmax(dim=-1)
+nn.Softmax(dim=-1)  # Normalize over specified dimension
+F.softmax(logits, dim=-1)  # Functional version
 ```
-**When to use:** Multi-class classification output.
+**When to use:** Multi-class classification output layer, attention weights, any probability distribution over classes.
+**Use cases:** Classification head, [attention mechanisms](#attention-mechanisms), language model token probabilities.
+**Hyperparameters:**
+- `dim`: Dimension to normalize over (-1 for last dimension)
+**Temperature scaling:** softmax(x/T) where T controls sharpness (T<1: sharper, T>1: smoother)
+**Models using it:** Every classification model, all [transformers](#transformers-complete-architecture) (in attention).
+**Numerical stability:** Use log-softmax when computing cross-entropy to avoid overflow.
 
 ### Sigmoid
 ```python
