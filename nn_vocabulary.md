@@ -7,6 +7,440 @@ Whether you're debugging a <span style="color:red">**Transformer**</span> at 3 A
 
 ---
 
+## Visual Architecture Examples
+
+To understand how neural networks actually work, let's start with visual examples of complete architectures. These show the full structure from input to output.
+
+### Example 1: O3 Deep Reasoning Model with Scratchpad
+
+The <span style="color:red">**O3**</span> model uses <span style="color:blue">[chain-of-thought](#chain-of-thought)</span> reasoning with an explicit scratchpad for intermediate computations.
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                    O3 DEEP REASONING MODEL                      │
+└─────────────────────────────────────────────────────────────────┘
+
+INPUT: "What is 47 × 23?"
+   ↓
+┌──────────────────────────────────────────────────────────────────┐
+│  ENCODER (Bidirectional Transformer)                             │
+│  ┌────────┐  ┌────────┐  ┌────────┐  ┌────────┐               │
+│  │ Token  │→│ Multi  │→│ FFN    │→│ Layer  │  (×12 layers)   │
+│  │ Embed  │  │ Head   │  │        │  │ Norm   │               │
+│  └────────┘  │ Attn   │  └────────┘  └────────┘               │
+│              └────────┘                                          │
+└──────────────────────────────────────────────────────────────────┘
+   ↓
+┌──────────────────────────────────────────────────────────────────┐
+│  REASONING SCRATCHPAD (Autoregressive Decoder)                   │
+│  ┌───────────────────────────────────────────────────────────┐  │
+│  │ Step 1: "Break down: 47 × 23 = 47 × 20 + 47 × 3"         │  │
+│  │ ↓ [Causal Attention] ↓                                     │  │
+│  │ Step 2: "Calculate 47 × 20 = 940"                         │  │
+│  │ ↓ [Cross-Attention to Encoder] ↓                          │  │
+│  │ Step 3: "Calculate 47 × 3 = 141"                          │  │
+│  │ ↓ [Self-Attention on scratchpad] ↓                        │  │
+│  │ Step 4: "Sum: 940 + 141 = 1081"                           │  │
+│  └───────────────────────────────────────────────────────────┘  │
+│                                                                   │
+│  Each step uses:                                                 │
+│  • Causal masking (can't see future steps)                      │
+│  • Cross-attention to input encoding                            │
+│  • FFN for computation                                          │
+└──────────────────────────────────────────────────────────────────┘
+   ↓
+┌──────────────────────────────────────────────────────────────────┐
+│  OUTPUT HEAD                                                      │
+│  ┌──────────────────────────────────────────────┐               │
+│  │ Final Answer: "1081"                         │               │
+│  │ Confidence: 0.98                             │               │
+│  │ Reasoning Chain: [4 steps shown above]      │               │
+│  └──────────────────────────────────────────────┘               │
+└──────────────────────────────────────────────────────────────────┘
+
+Key Components:
+• Encoder processes input bidirectionally (BERT-style)
+• Scratchpad generates reasoning steps autoregressively (GPT-style)
+• Cross-attention connects scratchpad to encoded input
+• Each step conditions on previous steps via causal masking
+• Final answer extracted from last scratchpad token
+```
+
+**Why this architecture works:**
+- <purple>Explicit reasoning steps make model interpretable</purple>
+- <purple>Chain-of-thought improves complex problem solving</purple>
+- <purple>Scratchpad acts as working memory for multi-step reasoning</purple>
+
+### Example 2: BERT Model Architecture
+
+<span style="color:red">**BERT**</span> (Bidirectional Encoder Representations from Transformers) uses bidirectional attention for deep language understanding.
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                      BERT ARCHITECTURE                           │
+└─────────────────────────────────────────────────────────────────┘
+
+INPUT: "[CLS] The cat sat [MASK] the mat [SEP]"
+   ↓
+┌──────────────────────────────────────────────────────────────────┐
+│  EMBEDDING LAYER                                                  │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐          │
+│  │   Token      │+│  Position    │+│  Segment     │           │
+│  │  Embedding   │ │  Embedding   │ │  Embedding   │           │
+│  │  [30K vocab] │ │  [512 pos]   │ │  [2 segments]│           │
+│  └──────────────┘  └──────────────┘  └──────────────┘          │
+│         ↓                 ↓                 ↓                     │
+│         └─────────────────┴─────────────────┘                    │
+│                           ↓                                       │
+│              Combined Embedding [768-dim]                        │
+└──────────────────────────────────────────────────────────────────┘
+   ↓
+┌──────────────────────────────────────────────────────────────────┐
+│  TRANSFORMER ENCODER LAYERS (×12)                                │
+│                                                                   │
+│  Layer 1:  ┌─────────────────────────────────────────┐          │
+│            │  Multi-Head Self-Attention (12 heads)   │          │
+│            │  ┌───┐ ┌───┐ ┌───┐       ┌───┐        │          │
+│            │  │ H1│ │ H2│ │ H3│  ...  │H12│        │          │
+│            │  └─┬─┘ └─┬─┘ └─┬─┘       └─┬─┘        │          │
+│            │    └─────┴─────┴───────────┘           │          │
+│            │    All heads attend to ALL tokens      │          │
+│            │    (bidirectional - no masking)        │          │
+│            └─────────────────────────────────────────┘          │
+│                           ↓ [Add & Norm]                         │
+│            ┌─────────────────────────────────────────┐          │
+│            │  Feed-Forward Network                   │          │
+│            │  Linear(768→3072) → GELU → Linear(3072→768)        │
+│            └─────────────────────────────────────────┘          │
+│                           ↓ [Add & Norm]                         │
+│            ... (repeat 12 times) ...                             │
+│                                                                   │
+│  Each token can attend to EVERY other token (bidirectional)     │
+│  Attention matrix is fully connected:                            │
+│     [CLS]  The  cat  sat [MASK] the  mat [SEP]                  │
+│  [CLS] [1    1    1    1    1    1    1    1  ]                │
+│  The   [1    1    1    1    1    1    1    1  ]                │
+│  cat   [1    1    1    1    1    1    1    1  ]                │
+│  ...                                                             │
+└──────────────────────────────────────────────────────────────────┘
+   ↓
+┌──────────────────────────────────────────────────────────────────┐
+│  OUTPUT HEADS                                                     │
+│  ┌─────────────────────────────────────────────────────────┐    │
+│  │  MLM Head (Masked Language Model)                       │    │
+│  │  Predicts: [MASK] → "on" (probability: 0.87)           │    │
+│  │  Linear(768 → 30K vocab) + Softmax                      │    │
+│  └─────────────────────────────────────────────────────────┘    │
+│  ┌─────────────────────────────────────────────────────────┐    │
+│  │  NSP Head (Next Sentence Prediction)                    │    │
+│  │  Uses [CLS] token: IsNext? Yes (0.92)                  │    │
+│  │  Linear(768 → 2) + Softmax                              │    │
+│  └─────────────────────────────────────────────────────────┘    │
+└──────────────────────────────────────────────────────────────────┘
+
+Dimensions:
+• Hidden size: 768 (base) or 1024 (large)
+• Attention heads: 12 (base) or 16 (large)  
+• Layers: 12 (base) or 24 (large)
+• FFN intermediate: 3072 (4× hidden size)
+• Max sequence length: 512 tokens
+• Total parameters: 110M (base) or 340M (large)
+```
+
+**Why this architecture works:**
+- <purple>Bidirectional attention captures full context (past and future)</purple>
+- <purple>Masked language modeling learns deep representations</purple>
+- <purple>Pre-training on massive text enables transfer learning</purple>
+- <purple>[CLS] token aggregates sequence-level information</purple>
+
+### Example 3: 4D Dilated Convolution with Dendrite Branches & Hypergraph Tips
+
+Advanced <span style="color:blue">[convolutional](#convolutional-variants)</span> architecture inspired by biological <span style="color:blue">[neurons](#neuron)</span> with dendritic processing.
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│     4D DILATED CONVOLUTION WITH DENDRITE HYPERGRAPHS            │
+└─────────────────────────────────────────────────────────────────┘
+
+INPUT: 4D Tensor [Batch, Channels, Depth, Height, Width]
+       (e.g., video: [B, C, Time, H, W])
+   ↓
+┌──────────────────────────────────────────────────────────────────┐
+│  BASE 4D DILATED CONVOLUTION                                     │
+│                                                                   │
+│  Kernel: 3×3×3×3 with dilation=2 in each dimension              │
+│  ┌────┐     ┌────┐     ┌────┐                                   │
+│  │ ○  │ ... │ ○  │ ... │ ○  │  (27 positions in 4D space)      │
+│  └────┘     └────┘     └────┘                                   │
+│     Receptive field: 5×5×5×5 with 3×3×3×3 parameters           │
+│                                                                   │
+│  Standard convolution output → Feature maps [B, C', D', H', W']  │
+└──────────────────────────────────────────────────────────────────┘
+   ↓
+┌──────────────────────────────────────────────────────────────────┐
+│  DENDRITE BRANCH PROCESSING                                      │
+│  Each output feature has multiple dendrite branches:             │
+│                                                                   │
+│       Main Soma (cell body)                                      │
+│            ↑                                                      │
+│    ┌───────┼───────┐                                            │
+│    │       │       │                                            │
+│  Branch1 Branch2 Branch3 ... BranchN                           │
+│    │       │       │         │                                  │
+│    ↓       ↓       ↓         ↓                                  │
+│  [3×3×3] [5×5×5] [7×7×7]  [Dilated]  ← Different receptive fields│
+│  Conv4D  Conv4D  Conv4D   Conv4D                               │
+│                                                                   │
+│  Each branch learns different spatiotemporal patterns:           │
+│  • Branch 1: Local fine details (3×3×3×3)                       │
+│  • Branch 2: Medium patterns (5×5×5×5)                          │
+│  • Branch 3: Large patterns (7×7×7×7)                           │
+│  • Branch 4: Dilated long-range (dilation=4)                    │
+│                                                                   │
+│  Branch outputs combined: Σᵢ wᵢ·branchᵢ(x) + b                  │
+└──────────────────────────────────────────────────────────────────┘
+   ↓
+┌──────────────────────────────────────────────────────────────────┐
+│  HYPERGRAPH TIPS (Multi-way Connections)                         │
+│                                                                   │
+│  Traditional: neuron connects to neurons (pairwise)              │
+│  Hypergraph: neuron connects to SETS of neurons (higher-order)  │
+│                                                                   │
+│     ○────────○────────○   Standard edges (2-way)                │
+│      ╲      ╱                                                    │
+│       ╲    ╱                                                     │
+│        ╲  ╱                                                      │
+│         ○      Hyperedge (multi-way connection)                 │
+│        ╱│╲                                                       │
+│       ╱ │ ╲                                                      │
+│      ╱  │  ╲                                                     │
+│     ○   ○   ○   Connected as a SET                              │
+│                                                                   │
+│  Implementation:                                                 │
+│  ┌─────────────────────────────────────────────────────┐       │
+│  │ For each hyperedge h connecting set S = {n₁,n₂,...,nₖ}:     │
+│  │                                                       │       │
+│  │ aggregate = ϕ({f(nᵢ) : nᵢ ∈ S})  ← Set aggregation  │       │
+│  │           = max/mean/sum pooling over set           │       │
+│  │                                                       │       │
+│  │ message = ψ(aggregate)  ← Transform                  │       │
+│  │                                                       │       │
+│  │ for each nᵢ in S:                                    │       │
+│  │     nᵢ_new = nᵢ + α·message  ← Update               │       │
+│  └─────────────────────────────────────────────────────┘       │
+│                                                                   │
+│  Captures higher-order relationships:                            │
+│  • Triplet interactions: (object, action, context)              │
+│  • Scene composition: (foreground, background, lighting)         │
+│  • Temporal groups: (past, present, future) together            │
+└──────────────────────────────────────────────────────────────────┘
+   ↓
+OUTPUT: Enhanced 4D features with:
+        • Multi-scale dendrite processing
+        • Higher-order hypergraph relationships
+        • Biological inspiration
+
+Code Example:
+```python
+class DendriticHypergraph4DConv(nn.Module):
+    def __init__(self, in_channels, out_channels, num_branches=4):
+        super().__init__()
+        # Dendrite branches with different scales
+        self.branches = nn.ModuleList([
+            nn.Conv3d(in_channels, out_channels, kernel_size=3, dilation=1),
+            nn.Conv3d(in_channels, out_channels, kernel_size=3, dilation=2),
+            nn.Conv3d(in_channels, out_channels, kernel_size=3, dilation=4),
+            nn.Conv3d(in_channels, out_channels, kernel_size=3, dilation=8),
+        ])
+        # Hypergraph connections (attention over sets)
+        self.hypergraph_attn = nn.MultiheadAttention(out_channels, num_heads=8)
+        
+    def forward(self, x):
+        # Process through dendrite branches
+        branch_outputs = [branch(x) for branch in self.branches]
+        
+        # Combine branches (soma integration)
+        combined = sum(branch_outputs) / len(branch_outputs)
+        
+        # Hypergraph message passing
+        # Treats spatial positions as nodes in hypergraph
+        b, c, d, h, w = combined.shape
+        flat = combined.view(b, c, -1).permute(2, 0, 1)  # [nodes, batch, channels]
+        hypergraph_out, _ = self.hypergraph_attn(flat, flat, flat)
+        output = hypergraph_out.permute(1, 2, 0).view(b, c, d, h, w)
+        
+        return output
+```
+
+**Why this architecture works:**
+- <purple>Dendrite branches capture multi-scale spatiotemporal patterns</purple>
+- <purple>Hypergraph tips model higher-order relationships beyond pairwise</purple>
+- <purple>Biological inspiration: mimics how real neurons process information</purple>
+- <purple>4D convolution for video/volumetric data with temporal dynamics</purple>
+
+### Example 4: 11×11×11 Stacked 3D SOM in 3×3×3 Cube
+
+<span style="color:blue">[Self-Organizing Map (SOM)](#self-organizing-maps-som)</span> arranged in 3D hierarchical structure.
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│        11×11×11 STACKED 3D SOM IN 3×3×3 CUBE HIERARCHY         │
+└─────────────────────────────────────────────────────────────────┘
+
+STRUCTURE: 3×3×3 = 27 large cubes, each containing 11×11×11 = 1331 neurons
+
+┌─────────────────────────────────────────────────────────────────┐
+│  OVERALL 3×3×3 CUBE ARRANGEMENT                                 │
+│                                                                   │
+│     Front Layer        Middle Layer       Back Layer             │
+│    ┌───┬───┬───┐     ┌───┬───┬───┐     ┌───┬───┬───┐          │
+│    │ 1 │ 2 │ 3 │     │10 │11 │12 │     │19 │20 │21 │          │
+│    ├───┼───┼───┤     ├───┼───┼───┤     ├───┼───┼───┤          │
+│    │ 4 │ 5 │ 6 │     │13 │14 │15 │     │22 │23 │24 │          │
+│    ├───┼───┼───┤     ├───┼───┼───┤     ├───┼───┼───┤          │
+│    │ 7 │ 8 │ 9 │     │16 │17 │18 │     │25 │26 │27 │          │
+│    └───┴───┴───┘     └───┴───┴───┘     └───┴───┴───┘          │
+│                                                                   │
+│  Each numbered cube contains a complete 11×11×11 SOM            │
+└──────────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────────┐
+│  INSIDE EACH 11×11×11 SOM CUBE (e.g., Cube #14 - center)        │
+│                                                                   │
+│  Visualizing as layers (11 slices of 11×11):                    │
+│                                                                   │
+│  Layer 0 (front):        Layer 5 (middle):      Layer 10 (back):│
+│  ● ● ● ● ● ● ● ● ● ● ●  ● ● ● ● ● ● ● ● ● ● ●  ● ● ● ● ● ● ● ● ● ● ● │
+│  ● ● ● ● ● ● ● ● ● ● ●  ● ● ● ● ● ● ● ● ● ● ●  ● ● ● ● ● ● ● ● ● ● ● │
+│  ● ● ● ● ● ● ● ● ● ● ●  ● ● ● ● ● ☆ ● ● ● ● ●  ● ● ● ● ● ● ● ● ● ● ● │
+│  ● ● ● ● ● ● ● ● ● ● ●  ● ● ● ● ● ● ● ● ● ● ●  ● ● ● ● ● ● ● ● ● ● ● │
+│  ● ● ● ● ● ● ● ● ● ● ●  ● ● ● ☆ ☆ ☆ ☆ ● ● ● ●  ● ● ● ● ● ● ● ● ● ● ● │
+│  ● ● ● ● ● ● ● ● ● ● ●  ● ● ● ● ● ● ● ● ● ● ●  ● ● ● ● ● ● ● ● ● ● ● │
+│  ● ● ● ● ● ● ● ● ● ● ●  ● ● ● ● ● ● ● ● ● ● ●  ● ● ● ● ● ● ● ● ● ● ● │
+│  ● ● ● ● ● ● ● ● ● ● ●  ● ● ● ● ● ● ● ● ● ● ●  ● ● ● ● ● ● ● ● ● ● ● │
+│  ● ● ● ● ● ● ● ● ● ● ●  ● ● ● ● ● ● ● ● ● ● ●  ● ● ● ● ● ● ● ● ● ● ● │
+│  ● ● ● ● ● ● ● ● ● ● ●  ● ● ● ● ● ● ● ● ● ● ●  ● ● ● ● ● ● ● ● ● ● ● │
+│  ● ● ● ● ● ● ● ● ● ● ●  ● ● ● ● ● ● ● ● ● ● ●  ● ● ● ● ● ● ● ● ● ● ● │
+│                                                                   │
+│  ● = neuron/cell    ☆ = activated neurons (Best Matching Units) │
+│                                                                   │
+│  Total neurons per cube: 11 × 11 × 11 = 1,331 neurons          │
+│  Total neurons in system: 27 × 1,331 = 35,937 neurons          │
+└──────────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────────┐
+│  HOW IT WORKS (Self-Organizing Map Algorithm)                    │
+│                                                                   │
+│  1. INPUT: High-dimensional vector x (e.g., 1000-D)             │
+│     ↓                                                             │
+│  2. COMPETITION: Find Best Matching Unit (BMU)                   │
+│     BMU = argminᵢ ||x - wᵢ||  (closest neuron to input)         │
+│     ☆ marks the BMU                                             │
+│     ↓                                                             │
+│  3. COOPERATION: Define neighborhood around BMU                  │
+│     h(i, BMU) = exp(-||rᵢ - r_BMU||² / 2σ²)                     │
+│     Nearby neurons in 3D grid cooperate                          │
+│     ↓                                                             │
+│  4. ADAPTATION: Update weights of BMU and neighbors              │
+│     wᵢ(t+1) = wᵢ(t) + α(t)·h(i, BMU)·(x - wᵢ(t))               │
+│     α(t) = learning rate (decreases over time)                   │
+│     σ(t) = neighborhood radius (shrinks over time)              │
+│     ↓                                                             │
+│  5. HIERARCHICAL COMMUNICATION:                                  │
+│     • Within-cube: Neurons organize similar inputs locally       │
+│     • Between-cubes: 3×3×3 structure organizes at higher level  │
+│     • Center cube (14) often learns most common patterns         │
+│     • Corner cubes (1, 3, 7, 9, 19, 21, 25, 27) learn extremes │
+└──────────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────────┐
+│  INTER-CUBE CONNECTIONS (3×3×3 topology)                         │
+│                                                                   │
+│  Each cube connects to its neighbors in 3D grid:                 │
+│  • Face neighbors (6): up, down, left, right, front, back       │
+│  • Edge neighbors (12): diagonal edges                           │
+│  • Corner neighbors (8): diagonal corners                        │
+│                                                                   │
+│  Example for center cube (14):                                   │
+│  Face neighbors: 5, 11, 13, 15, 17, 23                          │
+│  Edge neighbors: 2, 4, 6, 8, 10, 12, 16, 18, 20, 22, 24, 26     │
+│  Corner neighbors: 1, 3, 7, 9, 19, 21, 25, 27                   │
+│                                                                   │
+│  Winner from one cube can propagate to neighboring cubes         │
+└──────────────────────────────────────────────────────────────────┘
+
+Code Example:
+```python
+import numpy as np
+
+class Stacked3DSOM:
+    def __init__(self, cube_size=11, meta_size=3, input_dim=1000):
+        # 27 cubes of 11×11×11 SOMs
+        self.cube_size = cube_size  # 11×11×11
+        self.meta_size = meta_size  # 3×3×3
+        self.input_dim = input_dim
+        
+        # Initialize weights for all neurons
+        # Shape: [3, 3, 3, 11, 11, 11, input_dim]
+        self.weights = np.random.randn(
+            meta_size, meta_size, meta_size,  # Meta 3×3×3 structure
+            cube_size, cube_size, cube_size,  # Each cube is 11×11×11
+            input_dim  # Each neuron has input_dim weights
+        )
+        
+    def find_bmu(self, x):
+        """Find Best Matching Unit across all neurons"""
+        # Compute distance from input to all neurons
+        distances = np.sum((self.weights - x)**2, axis=-1)
+        # Find coordinates of minimum distance neuron
+        bmu_coords = np.unravel_index(np.argmin(distances), distances.shape)
+        return bmu_coords
+    
+    def update(self, x, learning_rate=0.1, sigma=2.0):
+        """Update SOM weights based on input"""
+        # Find BMU
+        bmu = self.find_bmu(x)
+        
+        # Create coordinate grids
+        coords = np.mgrid[0:3, 0:3, 0:3, 0:11, 0:11, 0:11]
+        
+        # Compute distances from BMU in 6D lattice space
+        distances = sum((coords[i] - bmu[i])**2 for i in range(6))
+        
+        # Neighborhood function
+        h = np.exp(-distances / (2 * sigma**2))
+        
+        # Update weights
+        h_expanded = h[..., np.newaxis]
+        self.weights += learning_rate * h_expanded * (x - self.weights)
+        
+    def visualize_activation(self, x):
+        """Show which cubes and neurons activate for input"""
+        # Find BMU
+        bmu = self.find_bmu(x)
+        meta_cube = bmu[:3]  # Which of the 27 cubes
+        within_cube = bmu[3:]  # Position within 11×11×11
+        
+        print(f"Activated meta-cube: {meta_cube} (position in 3×3×3)")
+        print(f"BMU within cube: {within_cube} (position in 11×11×11)")
+        return bmu
+```
+
+**Why this architecture works:**
+- <purple>Hierarchical organization: 3×3×3 cubes for high-level, 11×11×11 for details</purple>
+- <purple>Topological preservation: Similar inputs mapped to nearby neurons</purple>
+- <purple>Unsupervised clustering: Discovers structure in data automatically</purple>
+- <purple>Dimensionality reduction: Projects high-D input to 3D visualization</purple>
+- <purple>Interpretable: Can visualize activation patterns in 3D space</purple>
+
+**Use cases:**
+- <purple>Clustering high-dimensional data (genomics, sensor arrays)</purple>
+- <purple>Feature extraction and visualization</purple>
+- <purple>Anomaly detection (outliers activate corner cubes)</purple>
+- <purple>Hierarchical pattern recognition</purple>
+
+---
+
 ## Quick Glossary of Key Terms
 
 **<span style="color:blue">[Layer](#layer-types--connectivity)</span>**: A computational unit in a [neural network](#neural-network) that transforms input [tensors](#tensor) to output tensors.
