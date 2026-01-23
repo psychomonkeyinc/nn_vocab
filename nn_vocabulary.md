@@ -223,48 +223,79 @@ nn.Bilinear(in1_features=128, in2_features=128, out_features=64)
 **Related terms:** <span style="color:blue">[Pairwise interaction](#pairwise)</span>, <span style="color:blue">[multiplicative interaction](#multiplicative)</span>, <span style="color:blue">[tensor product](#tensor-product)</span>
 
 ### Embedding
-**What it does:** Maps discrete tokens (integers) to continuous vectors. Learnable lookup table for categorical data.
+**What it does:** Maps discrete <span style="color:blue">[tokens](#token)</span> (integers) to <span style="color:blue">[continuous vectors](#vector)</span>. Learnable lookup table for categorical data. Each <span style="color:blue">[token](#token)</span> ID maps to a unique <span style="color:blue">[dense](#dense)</span> <span style="color:blue">[vector](#vector)</span> representation.
+
 **The math:** 
 ```
-embedding[i] → ℝ^d where i ∈ {0, 1, ..., vocab_size-1}
+For token ID i ∈ {0, 1, ..., vocab_size-1}:
+embedding[i] → v ∈ ℝ^d (d-dimensional vector)
+Implemented as: E ∈ ℝ^(vocab_size × embedding_dim)
+Lookup: v_i = E[i]  (index into embedding matrix)
 ```
+
 ```python
 embedding = nn.Embedding(num_embeddings=50000, embedding_dim=512, padding_idx=0)
-token_ids = torch.tensor([1, 42, 100, 5])
-vectors = embedding(token_ids)  # [4, 512]
+token_ids = torch.tensor([1, 42, 100, 5])  # Batch of token IDs
+vectors = embedding(token_ids)  # Output: [4, 512] tensor of vectors
 ```
-**When to use:** NLP (word/subword tokens), categorical features, user/item IDs in recommender systems.
-**Use cases:** Word embeddings in [BERT](#bert-bidirectional-encoder-representations-from-transformers)/[GPT](#gpt-generative-pre-trained-transformer), categorical embeddings (user IDs, product IDs), entity embeddings.
+
+**When to use:** <purple>NLP (word/<span style="color:blue">[subword](#subword)</span> <span style="color:blue">[tokens](#token)</span>), categorical <span style="color:blue">[features](#feature)</span>, user/item IDs in recommender systems, <span style="color:blue">[entity embeddings](#entity-embedding)</span></purple>.
+
+**Use cases:** 
+- <purple>Word <span style="color:blue">[embeddings](#embedding)</span> in <span style="color:red">**BERT**</span>/<span style="color:red">**GPT**</span></purple> (mapping words to <span style="color:blue">[vectors](#vector)</span>)
+- <purple>Categorical <span style="color:blue">[embeddings](#embedding)</span></purple> (user IDs, product IDs, location codes)
+- <purple><span style="color:blue">[Entity embeddings](#entity-embedding)</span></purple> (knowledge graphs, relation extraction)
+- <purple><span style="color:blue">[Positional embeddings](#positional-embedding)</span></purple> (<span style="color:blue">[sequence](#sequence)</span> position encoding)
+- <purple>Character-level NLP</purple> (character to <span style="color:blue">[vector](#vector)</span> mapping)
+
 **Hyperparameters:**
-- `num_embeddings`: Vocabulary size (50K typical for NLP, varies for categorical)
-- `embedding_dim`: Vector dimension (128-1024, often 512 or 768)
-- `padding_idx`: Index to keep at zero (for padding tokens)
-- `max_norm`: If set, renormalizes embeddings exceeding this norm
-**Pairs with:** [AdamW](#adamw-adam-with-decoupled-weight-decay), embedding dropout, [sparse optimizers](#adagrad-adaptive-gradient) for rare tokens.
-**Models using it:** Every language model (BERT, GPT, T5), recommender systems (NCF), graph neural networks (node embeddings).
+- `num_embeddings`: <span style="color:blue">[Vocabulary](#vocabulary)</span> size (50K typical for NLP, varies for categorical)
+- `embedding_dim`: <span style="color:blue">[Vector](#vector)</span> <span style="color:blue">[dimension](#dimension)</span> (128-1024, often 512 or 768)
+- `padding_idx`: Index to keep at zero (<span style="color:blue">[padding](#padding)</span> <span style="color:blue">[tokens](#token)</span>)
+- `max_norm`: If set, renormalizes <span style="color:blue">[embeddings](#embedding)</span> exceeding this norm
+- `norm_type`: Type of norm for renormalization (2.0 for L2 norm)
+
+**Pairs with:** <span style="color:blue">[AdamW](#adamw-adam-with-decoupled-weight-decay)</span>, <span style="color:blue">[embedding dropout](#dropout)</span>, <span style="color:blue">[sparse optimizers](#adagrad-adaptive-gradient)</span> for rare <span style="color:blue">[tokens](#token)</span>.
+
+**Models using it:** Every language model (<span style="color:red">**BERT**</span>, <span style="color:red">**GPT**</span>, <span style="color:red">**T5**</span>), recommender systems (<span style="color:red">**NCF**</span>), <span style="color:blue">[graph neural networks](#graph-neural-networks)</span> (node <span style="color:blue">[embeddings](#embedding)</span>).
+
+**Related terms:** <span style="color:blue">[Word embeddings](#word-embedding)</span>, <span style="color:blue">[token embeddings](#token-embedding)</span>, <span style="color:blue">[entity embeddings](#entity-embedding)</span>, <span style="color:blue">[lookup table](#lookup-table)</span>
+
+<span style="color:green">**Papers:** "Efficient Estimation of Word Representations in Vector Space" (Mikolov et al., 2013 - Word2Vec)</span>
 
 ### Mixture of Experts (MoE)
-**What it does:** Routes inputs to specialized sub-networks (experts) via learned gating. Only activates subset of experts per input (sparse activation).
+**What it does:** Routes inputs to specialized sub-networks (<span style="color:blue">[experts](#expert)</span>) via learned <span style="color:blue">[gating](#gating)</span>. Only activates subset of <span style="color:blue">[experts](#expert)</span> per input (<span style="color:blue">[sparse activation](#sparse-activation)</span>). Enables massive <span style="color:blue">[scaling](#scaling)</span> with controlled compute.
+
 **The math:**
 ```
-G(x) = Softmax(TopK(x·W_g))  # Gating network
-y = Σ G(x)_i · Expert_i(x)    # Weighted expert outputs
+G(x) = Softmax(TopK(x·W_g))  # Gating network selects experts
+y = Σᵢ G(x)ᵢ · Expertᵢ(x)     # Weighted combination of expert outputs
+
+For n experts, top_k selected:
+- Standard: All n experts computed (dense)
+- Sparse MoE: Only top_k experts computed
+- Compute per token: O(top_k) instead of O(n)
 ```
+
 ```python
 class MixtureOfExperts(nn.Module):
     def __init__(self, n_experts=8, d_model=512, top_k=2):
         super().__init__()
+        # Each expert is a feedforward network
         self.experts = nn.ModuleList([FFN(d_model) for _ in range(n_experts)])
+        # Gating network decides which experts to use
         self.gate = nn.Linear(d_model, n_experts)
         self.top_k = top_k
     
     def forward(self, x):
-        # Compute gating scores
+        # Compute gating scores for all experts
         gate_logits = self.gate(x)  # [batch, n_experts]
-        # Select top-k experts
+        
+        # Select top-k experts per token (sparse activation)
         top_k_logits, top_k_indices = torch.topk(gate_logits, self.top_k, dim=-1)
         top_k_weights = F.softmax(top_k_logits, dim=-1)
-        # Route to experts and combine
+        
+        # Route to selected experts and combine outputs
         output = torch.zeros_like(x)
         for i in range(self.top_k):
             expert_idx = top_k_indices[:, i]
@@ -273,16 +304,29 @@ class MixtureOfExperts(nn.Module):
             output += expert_weight * expert_out
         return output
 ```
-**When to use:** Scaling models efficiently to billions/trillions of parameters while keeping computation per-token constant.
-**Use cases:** Massive language models (Switch Transformer 1.6T params), efficient scaling, specialized processing.
+
+**When to use:** <purple><span style="color:blue">[Scaling](#scaling)</span> models efficiently to billions/trillions of <span style="color:blue">[parameters](#parameters)</span> while keeping computation per-<span style="color:blue">[token](#token)</span> constant, specialized processing</purple>.
+
+**Use cases:** 
+- <purple>Massive language models</purple> (<span style="color:red">**Switch Transformer**</span> 1.6T <span style="color:blue">[params](#parameters)</span>)
+- <purple>Efficient <span style="color:blue">[scaling](#scaling)</span></purple> (more <span style="color:blue">[parameters](#parameters)</span> without proportional compute increase)
+- <purple>Specialized processing</purple> (different <span style="color:blue">[experts](#expert)</span> for different input types)
+- <purple>Domain-specific models</purple> (<span style="color:blue">[experts](#expert)</span> for code, math, reasoning, etc.)
+
 **Hyperparameters:**
-- `n_experts`: Number of expert networks (8-256 typical, up to 2048 in Switch-XXL)
-- `top_k`: Experts activated per token (1-2 typical, balances quality/compute)
-- `capacity_factor`: Expert capacity limit (1.0-1.5, prevents overload)
-- `load_balancing_loss_weight`: Encourages balanced expert usage (0.01 typical)
-**Pairs with:** [Load balancing losses](#loss-functions) (auxiliary loss to prevent expert collapse), [expert-specific regularization](#regularization-techniques).
-**Models using it:** Switch Transformer (1.6T params), GShard, GLaM, Mixtral 8x7B.
-**Papers:** "Outrageously Large Neural Networks: The Sparsely-Gated MoE Layer" (Shazeer et al., 2017).
+- `n_experts`: Number of <span style="color:blue">[expert](#expert)</span> networks (8-256 typical, up to 2048 in <span style="color:red">**Switch-XXL**</span>)
+- `top_k`: <span style="color:blue">[Experts](#expert)</span> activated per <span style="color:blue">[token](#token)</span> (1-2 typical, balances quality/compute)
+- `capacity_factor`: <span style="color:blue">[Expert](#expert)</span> capacity limit (1.0-1.5, prevents overload)
+- `load_balancing_loss_weight`: Encourages balanced <span style="color:blue">[expert](#expert)</span> usage (0.01 typical)
+- `expert_dropout`: <span style="color:blue">[Dropout](#dropout)</span> rate within <span style="color:blue">[experts](#expert)</span>
+
+**Pairs with:** <span style="color:blue">[Load balancing losses](#loss-functions)</span> (auxiliary loss to prevent <span style="color:blue">[expert](#expert)</span> collapse), <span style="color:blue">[expert-specific regularization](#regularization-techniques)</span>.
+
+**Models using it:** <span style="color:red">**Switch Transformer**</span> (1.6T <span style="color:blue">[params](#parameters)</span>), <span style="color:red">**GShard**</span>, <span style="color:red">**GLaM**</span>, <span style="color:red">**Mixtral 8x7B**</span>.
+
+**Related terms:** <span style="color:blue">[Sparse gating](#sparse-gating)</span>, <span style="color:blue">[expert routing](#expert-routing)</span>, <span style="color:blue">[conditional computation](#conditional-computation)</span>, <span style="color:blue">[expert choice routing](#expert-choice-routing)</span>
+
+<span style="color:green">**Papers:** "Outrageously Large Neural Networks: The Sparsely-Gated MoE Layer" (Shazeer et al., 2017)</span>
 
 ### Capsule Networks
 **What it does:** Groups neurons into capsules representing part-whole hierarchies.
