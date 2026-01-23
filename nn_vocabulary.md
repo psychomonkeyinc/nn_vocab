@@ -38,21 +38,33 @@ Whether you're debugging a transformer at 3 AM, designing a new architecture, or
 ## Layer Types & Connectivity
 
 ### Linear (Dense / Fully Connected)
-**What it does:** Matrix multiplication + bias. Maps input to output via learned weights.
+**What it does:** Matrix multiplication + bias. Maps input to output via learned weights. Output = xW^T + b where W is the weight matrix and b is the bias vector.
 ```python
-nn.Linear(in_features=512, out_features=256)
+nn.Linear(in_features=512, out_features=256, bias=True)
 ```
 **When to use:** Final classification layers, MLPs, feature transformation.
-**Pairs with:** Any optimizer; use weight decay for regularization.
+**Use cases:** Image classification heads, language model output layers, feature transformation in any feedforward network.
+**Hyperparameters:**
+- `in_features`: Input dimension
+- `out_features`: Output dimension  
+- `bias`: Whether to include bias term (default: True)
+**Pairs with:** Any [optimizer](#optimization-algorithms); use [weight decay](#regularization-techniques) for regularization.
+**Models using it:** Every neural network (ResNet, BERT, GPT, ViT, etc.)
 
 ### Sparse Linear
-**What it does:** Linear layer with enforced sparsity (most weights = 0).
+**What it does:** [Linear layer](#linear-dense--fully-connected) with enforced sparsity (most weights = 0). Reduces memory and computation by keeping only important connections.
 ```python
 # Custom implementation or use pruning
 mask = torch.rand(512, 256) > 0.9  # 90% sparse
+sparse_weight = weight * mask
 ```
-**When to use:** Memory-constrained environments, lottery ticket hypothesis experiments.
-**Pairs with:** Magnitude pruning, L1 regularization.
+**When to use:** Memory-constrained environments, edge devices, lottery ticket hypothesis experiments.
+**Use cases:** Mobile model deployment, network pruning research, finding optimal sparse subnetworks.
+**Hyperparameters:**
+- `sparsity_ratio`: Fraction of weights set to zero (e.g., 0.9 = 90% sparse)
+- `pruning_method`: Magnitude, gradient-based, structured, or unstructured
+**Pairs with:** [Magnitude pruning](#regularization-techniques), [L1 regularization](#regularization-techniques).
+**Models using it:** Pruned versions of ResNet, BERT; lottery ticket experiments.
 
 ### Bilinear
 **What it does:** Learns interactions between two input vectors.
@@ -313,65 +325,310 @@ nn.LSTM(128, 256, bidirectional=True)
 ## Attention Mechanisms
 
 ### Self-Attention
-**What it does:** Computes attention over the same sequence.
-```python
-Q = K = V = x
-attn = softmax(Q @ K.T / sqrt(d_k)) @ V
+**What it does:** Computes attention over the same sequence. Each position attends to all positions in the same sequence.
+**The math:** 
 ```
-**When to use:** Transformers, sequence modeling.
+Attention(Q,K,V) = softmax(QK^T / √d_k)V
+where Q = K = V = xW (same input transformed)
+```
+```python
+Q = K = V = x  # Same sequence
+attn_scores = (Q @ K.T) / math.sqrt(d_k)
+attn_weights = F.softmax(attn_scores, dim=-1)
+output = attn_weights @ V
+```
+**When to use:** [Transformers](#specialized-architectures), sequence modeling where context from all positions is needed.
+**Use cases:** BERT encoding, GPT generation, ViT image patches, protein sequence modeling.
+**Hyperparameters:**
+- `d_k`: Key/query dimension (typically 64 per head)
+- `dropout`: Attention dropout rate (typically 0.1)
+**Models using it:** BERT, GPT series, T5, ViT, CLIP.
 
-### Cross-Attention
-**What it does:** Attends from one sequence to another (encoder-decoder).
-```python
-Q = decoder_hidden
-K = V = encoder_output
+### Cross-Attention (Encoder-Decoder Attention)
+**What it does:** Attends from one sequence (decoder) to another sequence (encoder). Queries come from decoder, keys and values from encoder.
+**The math:**
 ```
-**When to use:** Machine translation, image captioning.
+Attention(Q,K,V) = softmax(QK^T / √d_k)V
+where Q = decoder_hidden, K = V = encoder_output
+```
+```python
+Q = decoder_hidden  # From decoder
+K = V = encoder_output  # From encoder
+attn_scores = (Q @ K.T) / math.sqrt(d_k)
+attn_weights = F.softmax(attn_scores, dim=-1)
+output = attn_weights @ V
+```
+**When to use:** Encoder-decoder architectures, translation, image captioning where decoder needs to attend to encoder context.
+**Use cases:** Machine translation (English→French), image captioning (image→text), speech recognition (audio→text), document summarization.
+**Hyperparameters:**
+- `d_k`: Key/query dimension
+- `num_heads`: Number of attention heads (8-16 typical)
+- `dropout`: Attention dropout
+**Models using it:** Original Transformer, BART, T5, Whisper (speech), BLIP (vision-language).
 
 ### Multi-Head Attention (MHA)
-**What it does:** Parallel attention heads learn different representations.
-```python
-nn.MultiheadAttention(embed_dim=512, num_heads=8)
+**What it does:** Runs multiple [self-attention](#self-attention) operations in parallel, each learning different representation subspaces. Concatenates outputs.
+**The math:**
 ```
-**When to use:** Transformers (BERT, GPT, ViT).
+MultiHead(Q,K,V) = Concat(head_1,...,head_h)W^O
+where head_i = Attention(QW_i^Q, KW_i^K, VW_i^V)
+```
+```python
+class MultiHeadAttention(nn.Module):
+    def __init__(self, d_model=512, num_heads=8, dropout=0.1):
+        super().__init__()
+        self.d_k = d_model // num_heads
+        self.num_heads = num_heads
+        self.qkv_proj = nn.Linear(d_model, 3 * d_model)
+        self.o_proj = nn.Linear(d_model, d_model)
+        self.dropout = nn.Dropout(dropout)
+```
+**When to use:** All modern [Transformers](#specialized-architectures) for capturing multiple types of relationships.
+**Use cases:** Any transformer model, enables learning of different attention patterns (syntactic, semantic, positional).
+**Hyperparameters:**
+- `num_heads`: Number of attention heads (8 for base, 16-32 for large models)
+- `d_model`: Total model dimension (must be divisible by num_heads)
+- `dropout`: Attention dropout (0.1 typical)
+**Models using it:** BERT (12 heads), GPT-3 (96 heads), ViT (12-16 heads), LLaMA (32-64 heads).
 **Papers:** "Attention Is All You Need" (Vaswani et al., 2017).
 
-### Grouped-Query Attention (GQA)
-**What it does:** Shares keys/values across query groups for efficiency.
+### Bidirectional Attention
+**What it does:** Attention where each token can attend to both past and future tokens (no causal masking). Used in encoders.
+**The math:** Same as [self-attention](#self-attention) but without causal mask.
 ```python
-# num_kv_heads < num_query_heads
+# No masking - all positions can attend to all positions
+attn_scores = (Q @ K.T) / math.sqrt(d_k)
+attn_weights = F.softmax(attn_scores, dim=-1)  # Full attention matrix
+output = attn_weights @ V
 ```
-**When to use:** Large language models (LLaMA 2).
+**When to use:** Encoding tasks where full context is available (classification, understanding, not generation).
+**Use cases:** BERT-style pre-training, text classification, named entity recognition, sentiment analysis, encoder in translation.
+**Hyperparameters:**
+- Same as [Multi-Head Attention](#multi-head-attention-mha)
+**Models using it:** BERT, RoBERTa, ALBERT, DeBERTa, encoder-only models.
+
+### Causal (Autoregressive) Attention
+**What it does:** Attention with causal masking where token i can only attend to positions ≤ i. Prevents looking ahead during generation.
+**The math:**
+```
+mask[i,j] = -∞ if j > i else 0
+attn = softmax((QK^T / √d_k) + mask)V
+```
+```python
+# Create causal mask
+seq_len = Q.size(1)
+mask = torch.triu(torch.ones(seq_len, seq_len) * float('-inf'), diagonal=1)
+attn_scores = (Q @ K.T) / math.sqrt(d_k) + mask
+attn_weights = F.softmax(attn_scores, dim=-1)
+output = attn_weights @ V
+```
+**When to use:** Autoregressive generation tasks (language models, decoders).
+**Use cases:** GPT-style text generation, code completion, dialogue, any left-to-right generation.
+**Hyperparameters:**
+- Same as [Multi-Head Attention](#multi-head-attention-mha)
+- Causal mask is binary, not a hyperparameter
+**Models using it:** GPT series, decoder in Transformer, LLaMA, PaLM, Falcon.
+
+### Rotary Position Embedding (RoPE) Attention
+**What it does:** Applies rotation to query/key based on position. Encodes relative position directly in attention computation via rotation matrices.
+**The math:**
+```
+RoPE(x, m) = [x_0, x_1, ..., x_{d-1}] rotated by angles θ_i * m
+where θ_i = 10000^(-2i/d) and m is position
+```
+```python
+def apply_rotary_emb(x, positions):
+    # x: [batch, seq_len, d_model]
+    d = x.size(-1)
+    theta = 1.0 / (10000 ** (torch.arange(0, d, 2).float() / d))
+    pos_theta = positions.unsqueeze(-1) * theta
+    
+    # Apply rotation
+    cos = torch.cos(pos_theta)
+    sin = torch.sin(pos_theta)
+    # Rotate even/odd dimensions
+    x_rot = torch.stack([-x[..., 1::2], x[..., ::2]], dim=-1).flatten(-2)
+    return x * cos + x_rot * sin
+```
+**When to use:** When you need better length extrapolation than learned [positional embeddings](#embedding-strategies).
+**Use cases:** Long context models, models trained on short sequences but deployed on longer ones.
+**Hyperparameters:**
+- `theta_base`: Base for angle computation (default: 10000)
+- `max_position`: Maximum position for precomputation
+**Models using it:** GPT-NeoX, LLaMA, PaLM, Falcon, CodeGen.
+**Papers:** "RoFormer: Enhanced Transformer with Rotary Position Embedding" (Su et al., 2021).
+
+### Grouped-Query Attention (GQA)
+**What it does:** Shares keys/values across query groups for efficiency. Middle ground between [Multi-Head](#multi-head-attention-mha) and [Multi-Query](#multi-query-attention-mqa) attention.
+**The math:**
+```
+num_kv_heads < num_query_heads
+Each KV head is shared by multiple query heads
+Memory: num_kv_heads * d_k instead of num_query_heads * d_k
+```
+```python
+class GroupedQueryAttention(nn.Module):
+    def __init__(self, d_model=512, num_q_heads=32, num_kv_heads=8):
+        super().__init__()
+        self.num_q_heads = num_q_heads
+        self.num_kv_heads = num_kv_heads
+        self.group_size = num_q_heads // num_kv_heads
+        # Fewer KV projections
+        self.q_proj = nn.Linear(d_model, d_model)
+        self.k_proj = nn.Linear(d_model, d_model * num_kv_heads // num_q_heads)
+        self.v_proj = nn.Linear(d_model, d_model * num_kv_heads // num_q_heads)
+```
+**When to use:** Large language models where KV cache memory is bottleneck during inference.
+**Use cases:** Inference optimization for LLMs, reducing memory without losing much quality.
+**Hyperparameters:**
+- `num_query_heads`: Number of query heads (e.g., 32)
+- `num_kv_heads`: Number of KV heads (e.g., 8, divides num_query_heads)
+- Typical ratios: 4:1 or 8:1 (queries:kv)
+**Models using it:** LLaMA 2 (8 KV heads, 32 query heads), Mistral 7B.
+**Papers:** "GQA: Training Generalized Multi-Query Transformer" (Ainslie et al., 2023).
 
 ### Multi-Query Attention (MQA)
-**What it does:** Single key/value head shared across all queries.
-```python
-# num_kv_heads = 1
+**What it does:** Single key/value head shared across all query heads. Extreme version of [GQA](#grouped-query-attention-gqa).
+**The math:**
 ```
-**When to use:** Extreme inference speed optimization.
+num_kv_heads = 1
+All query heads share same K, V
+Saves (num_heads - 1) * d_k memory
+```
+```python
+class MultiQueryAttention(nn.Module):
+    def __init__(self, d_model=512, num_heads=8):
+        super().__init__()
+        self.num_heads = num_heads
+        self.q_proj = nn.Linear(d_model, d_model)
+        # Single KV head
+        self.k_proj = nn.Linear(d_model, d_model // num_heads)
+        self.v_proj = nn.Linear(d_model, d_model // num_heads)
+```
+**When to use:** Extreme inference speed optimization, when KV cache memory is critical bottleneck.
+**Use cases:** Fast inference on edge devices, serving many users with limited memory.
+**Hyperparameters:**
+- `num_query_heads`: Number of query heads (8-32)
+- Always 1 KV head
+**Models using it:** PaLM, Falcon, StarCoder, early GPT-J variants.
+**Papers:** "Fast Transformer Decoding" (Shazeer, 2019).
 
 ### FlashAttention
-**What it does:** IO-aware exact attention algorithm (faster, less memory).
+**What it does:** IO-aware exact [attention](#self-attention) algorithm that reduces memory reads/writes. Computes attention in blocks, fusing operations.
+**The math:** Same as standard attention but with block-wise computation and online softmax.
 ```python
+# Conceptual - actual implementation is in CUDA
 # from flash_attn import flash_attn_func
+# output = flash_attn_func(q, k, v, dropout_p=0.1, causal=True)
+
+# Block-wise computation reduces HBM reads from O(N²) to O(N)
+# Fuses softmax + matmul to reduce memory traffic
 ```
-**When to use:** Training large transformers efficiently.
-**Papers:** "FlashAttention" (Dao et al., 2022).
+**When to use:** Training large [transformers](#specialized-architectures) efficiently, when memory bandwidth is bottleneck.
+**Use cases:** Training GPT-3 scale models, long context models, reducing training time by 2-4×.
+**Hyperparameters:**
+- `block_size`: Tile size for block computation (tuned to SRAM size)
+- `causal`: Whether to apply causal masking
+- `dropout_p`: Attention dropout probability
+**Models using it:** GPT-4, LLaMA training, any large transformer training.
+**Performance:** 2-4× faster training, enables 64K+ context lengths.
+**Papers:** "FlashAttention: Fast and Memory-Efficient Exact Attention" (Dao et al., 2022).
 
 ### Sparse Attention
-**What it does:** Attends to subset of tokens (fixed patterns or learned).
-```python
-# Longformer, BigBird patterns
+**What it does:** Attends to subset of tokens using fixed patterns (not all O(n²) pairs). Reduces complexity for long sequences.
+**The math:**
 ```
-**When to use:** Very long sequences (documents, genomes).
+Attention computed only for positions in sparse pattern
+Complexity: O(n√n) or O(n log n) instead of O(n²)
+```
+```python
+# Longformer pattern: local window + global tokens
+def create_sparse_mask(seq_len, window_size=256, global_tokens=[0]):
+    mask = torch.zeros(seq_len, seq_len)
+    # Local window
+    for i in range(seq_len):
+        start = max(0, i - window_size)
+        end = min(seq_len, i + window_size + 1)
+        mask[i, start:end] = 1
+    # Global tokens attend everywhere
+    for g in global_tokens:
+        mask[g, :] = 1
+        mask[:, g] = 1
+    return mask
+```
+**When to use:** Very long sequences (documents >4K tokens, genomes, code files).
+**Use cases:** Document understanding, genomic sequences, long-form generation, legal document analysis.
+**Hyperparameters:**
+- `window_size`: Local attention window (256-512 typical)
+- `global_tokens`: Positions with full attention ([CLS], special tokens)
+- `pattern`: Strided, fixed, random, or learned
+**Models using it:** Longformer, BigBird, Sparse Transformer.
+**Papers:** "Generating Long Sequences with Sparse Transformers" (Child et al., 2019).
 
 ### Linear Attention
-**What it does:** Approximates attention in linear time via kernel tricks.
-```python
-# Performer, FAVOR+ algorithm
+**What it does:** Approximates [attention](#self-attention) in O(n) time using kernel tricks. Avoids computing full n×n attention matrix.
+**The math:**
 ```
-**When to use:** Reducing O(n²) complexity.
+Standard: Attention(Q,K,V) = softmax(QK^T)V  [O(n²)]
+Linear: Attention(Q,K,V) = φ(Q)(φ(K)^T V)  [O(n)]
+where φ is kernel function (e.g., elu+1)
+```
+```python
+def linear_attention(q, k, v, eps=1e-6):
+    # Apply kernel function
+    q = F.elu(q) + 1  # Ensure positive
+    k = F.elu(k) + 1
+    
+    # Compute in linear order: K^T V first, then Q(K^T V)
+    kv = torch.einsum('...nd,...ne->...de', k, v)  # [d, e]
+    qkv = torch.einsum('...nd,...de->...ne', q, kv)  # [n, e]
+    
+    # Normalize
+    k_sum = k.sum(dim=-2, keepdim=True)
+    qk = torch.einsum('...nd,...nd->...n', q, k_sum)
+    return qkv / (qk.unsqueeze(-1) + eps)
+```
+**When to use:** Very long sequences where O(n²) is prohibitive, streaming applications.
+**Use cases:** Processing millions of tokens, online/streaming inference, efficient transformers.
+**Hyperparameters:**
+- `kernel_function`: elu+1, relu, or learned kernel
+- `epsilon`: Numerical stability term (1e-6)
+**Models using it:** Performer, Linear Transformer, LUNA.
 **Papers:** "Rethinking Attention with Performers" (Choromanski et al., 2021).
+
+### Oscillating Attention (Bidirectional-Forward-Backward)
+**What it does:** Alternates between [bidirectional](#bidirectional-attention), forward ([causal](#causal-autoregressive-attention)), and backward attention patterns. Provides varied context integration.
+**The math:**
+```
+Layer 1: Bidirectional (all-to-all)
+Layer 2: Forward only (causal)
+Layer 3: Backward only (reverse causal)
+Pattern repeats or cycles
+```
+```python
+class OscillatingAttention(nn.Module):
+    def __init__(self, num_layers=12):
+        super().__init__()
+        self.attention_patterns = []
+        for i in range(num_layers):
+            pattern = ['bidirectional', 'forward', 'backward'][i % 3]
+            self.attention_patterns.append(pattern)
+    
+    def get_mask(self, seq_len, pattern):
+        if pattern == 'bidirectional':
+            return torch.zeros(seq_len, seq_len)  # No masking
+        elif pattern == 'forward':
+            return torch.triu(torch.ones(seq_len, seq_len) * float('-inf'), diagonal=1)
+        else:  # backward
+            return torch.tril(torch.ones(seq_len, seq_len) * float('-inf'), diagonal=-1)
+```
+**When to use:** Experimental architectures exploring diverse attention patterns, when different context types benefit different layers.
+**Use cases:** Research into attention pattern diversity, potential for improved bidirectional understanding.
+**Hyperparameters:**
+- `pattern_cycle`: Sequence of attention types per layer
+- `cycle_length`: How many layers before repeating pattern (typically 3)
+**Models using it:** Experimental research architectures, some recent language model variants.
+**Note:** Less common than other patterns, but useful for architecture search.
 
 ### Positional Encodings
 **Sinusoidal (Transformer)**
@@ -723,42 +980,130 @@ nn.FractionalMaxPool2d(kernel_size=2, output_ratio=0.5)
 ## Optimization Algorithms
 
 ### SGD (Stochastic Gradient Descent)
-```python
-optim.SGD(params, lr=0.01, momentum=0.9, nesterov=True)
+**What it does:** Updates parameters in direction of negative gradient. With momentum, accumulates velocity.
+**The math:**
 ```
-**When to use:** Simple baseline, large-batch training.
+Standard SGD: θ_t = θ_{t-1} - α∇L(θ_{t-1})
+With Momentum: v_t = μv_{t-1} + ∇L(θ_{t-1})
+               θ_t = θ_{t-1} - αv_t
+Nesterov: v_t = μv_{t-1} + ∇L(θ_{t-1} - αμv_{t-1})
+```
+```python
+optim.SGD(params, lr=0.01, momentum=0.9, nesterov=True, weight_decay=1e-4)
+```
+**When to use:** Simple baseline, large-batch training, CNNs with [batch normalization](#normalization-techniques).
+**Use cases:** Training ResNets on ImageNet, simple baselines, when Adam over-fits.
+**Hyperparameters:**
+- `lr`: Learning rate (0.001-0.1, often 0.01 for vision)
+- `momentum`: Momentum coefficient (0.9 typical, 0.99 for large batches)
+- `nesterov`: Use Nesterov momentum (True recommended)
+- `weight_decay`: L2 regularization (1e-4 to 1e-5)
+**Models using it:** ResNet (with momentum 0.9), VGG, AlexNet.
 
-### Adam
-```python
-optim.Adam(params, lr=1e-3, betas=(0.9, 0.999))
+### Adam (Adaptive Moment Estimation)
+**What it does:** Adaptive learning rates per parameter using first and second moment estimates. Combines [RMSprop](#rmsprop) and momentum.
+**The math:**
 ```
-**When to use:** Default for most tasks.
-**Papers:** "Adam" (Kingma & Ba, 2015).
+m_t = β₁m_{t-1} + (1-β₁)g_t          # First moment (momentum)
+v_t = β₂v_{t-1} + (1-β₂)g_t²         # Second moment (variance)
+m̂_t = m_t/(1-β₁ᵗ)                    # Bias correction
+v̂_t = v_t/(1-β₂ᵗ)                    # Bias correction
+θ_t = θ_{t-1} - α·m̂_t/(√v̂_t + ε)    # Update
+```
+```python
+optim.Adam(params, lr=1e-3, betas=(0.9, 0.999), eps=1e-8, weight_decay=0)
+```
+**When to use:** Default choice for most tasks, especially when [SGD](#sgd-stochastic-gradient-descent) is unstable.
+**Use cases:** Training [transformers](#specialized-architectures), [GANs](#generative-models), vision models, multi-task learning.
+**Hyperparameters:**
+- `lr`: Learning rate (1e-4 to 1e-3, often 1e-3)
+- `betas`: (β₁, β₂) momentum coefficients ((0.9, 0.999) default, (0.9, 0.98) for transformers)
+- `eps`: Epsilon for numerical stability (1e-8 default, 1e-6 for FP16)
+- `weight_decay`: Weight decay (0 for Adam, use [AdamW](#adamw) instead)
+**Models using it:** Early GPT, BERT (before AdamW), VAE, many research models.
+**Papers:** "Adam: A Method for Stochastic Optimization" (Kingma & Ba, 2015).
 
-### AdamW
-```python
-optim.AdamW(params, lr=1e-3, weight_decay=0.01)
+### AdamW (Adam with Decoupled Weight Decay)
+**What it does:** Fixes [Adam](#adam-adaptive-moment-estimation) by decoupling weight decay from gradient-based update. Proper L2 regularization.
+**The math:**
 ```
-**When to use:** Transformers, proper weight decay.
+m_t = β₁m_{t-1} + (1-β₁)g_t
+v_t = β₂v_{t-1} + (1-β₂)g_t²
+m̂_t = m_t/(1-β₁ᵗ)
+v̂_t = v_t/(1-β₂ᵗ)
+θ_t = θ_{t-1} - α·m̂_t/(√v̂_t + ε) - α·λ·θ_{t-1}  # Decoupled weight decay
+```
+```python
+optim.AdamW(params, lr=1e-3, betas=(0.9, 0.999), eps=1e-8, weight_decay=0.01)
+```
+**When to use:** [Transformers](#specialized-architectures), language models, any model where proper regularization matters.
+**Use cases:** BERT, GPT training, fine-tuning large models, modern deep learning default.
+**Hyperparameters:**
+- `lr`: Learning rate (1e-4 to 5e-4 for LLMs, 1e-3 for smaller models)
+- `betas`: (0.9, 0.999) default, (0.9, 0.98) for transformers  
+- `eps`: 1e-8 default, 1e-6 or 1e-7 for mixed precision (FP16)
+- `weight_decay`: 0.01 to 0.1 (0.01 typical, higher for large models)
+**Models using it:** BERT, GPT-2/3, LLaMA, all modern transformers, ViT.
 **Papers:** "Decoupled Weight Decay Regularization" (Loshchilov & Hutter, 2019).
 
-### Adagrad
-```python
-optim.Adagrad(params, lr=0.01)
+### Adagrad (Adaptive Gradient)
+**What it does:** Adapts learning rate per parameter based on historical gradient magnitudes. Good for sparse data.
+**The math:**
 ```
-**When to use:** Sparse gradients.
+G_t = G_{t-1} + g_t²  # Accumulate squared gradients
+θ_t = θ_{t-1} - α·g_t/(√G_t + ε)
+```
+```python
+optim.Adagrad(params, lr=0.01, eps=1e-10, weight_decay=0)
+```
+**When to use:** Sparse gradients (NLP with rare words, recommender systems).
+**Use cases:** Word embeddings with rare tokens, sparse feature learning, online learning.
+**Hyperparameters:**
+- `lr`: Learning rate (0.01 typical, higher than Adam)
+- `eps`: Epsilon for stability (1e-10 default)
+- `weight_decay`: L2 penalty (typically 0)
+**Issue:** Learning rate decays too aggressively, rarely used now.
+**Replaced by:** [Adam](#adam-adaptive-moment-estimation), [AdamW](#adamw) for most tasks.
 
 ### Adadelta
-```python
-optim.Adadelta(params)
+**What it does:** Extension of [Adagrad](#adagrad-adaptive-gradient) that uses moving window of gradients instead of accumulating all. No manual learning rate.
+**The math:**
 ```
-**When to use:** Adaptive learning rate without manual tuning.
+E[g²]_t = ρE[g²]_{t-1} + (1-ρ)g_t²
+RMS[g]_t = √(E[g²]_t + ε)
+Δθ_t = -(RMS[Δθ]_{t-1}/RMS[g]_t)·g_t
+θ_t = θ_{t-1} + Δθ_t
+```
+```python
+optim.Adadelta(params, lr=1.0, rho=0.9, eps=1e-6, weight_decay=0)
+```
+**When to use:** When you want adaptive learning rate without tuning lr hyperparameter.
+**Use cases:** Experimentation when you don't want to tune learning rate.
+**Hyperparameters:**
+- `lr`: Learning rate scaling (1.0 default, usually keep as is)
+- `rho`: Decay rate for moving average (0.9 typical)
+- `eps`: Numerical stability (1e-6)
+**Rarely used:** [Adam](#adam-adaptive-moment-estimation)/[AdamW](#adamw) generally perform better.
 
-### RMSprop
-```python
-optim.RMSprop(params, lr=1e-3)
+### RMSprop (Root Mean Square Propagation)
+**What it does:** Adapts learning rate using moving average of squared gradients. Like [Adagrad](#adagrad-adaptive-gradient) but with decay.
+**The math:**
 ```
-**When to use:** RNNs, non-stationary objectives.
+v_t = βv_{t-1} + (1-β)g_t²
+θ_t = θ_{t-1} - α·g_t/(√v_t + ε)
+```
+```python
+optim.RMSprop(params, lr=1e-3, alpha=0.99, eps=1e-8, weight_decay=0, momentum=0)
+```
+**When to use:** [RNNs](#recurrent--temporal-architectures), non-stationary objectives, [reinforcement learning](#specialized-architectures).
+**Use cases:** Training RNNs/LSTMs, online learning, RL (DQN, A3C).
+**Hyperparameters:**
+- `lr`: Learning rate (1e-3 to 1e-2, often 1e-3)
+- `alpha`: Decay rate for squared gradient moving average (0.99 default)
+- `eps`: Numerical stability (1e-8, use 1e-6 for FP16)
+- `momentum`: Optional momentum term (0 default, 0.9 sometimes used)
+**Models using it:** Early RNN training, AlphaGo, DQN.
+**Note:** [Adam](#adam-adaptive-moment-estimation) has largely replaced it.
 
 ### Lion
 ```python
