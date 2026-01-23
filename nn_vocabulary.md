@@ -74,22 +74,66 @@ nn.Bilinear(in1_features=128, in2_features=128, out_features=64)
 **When to use:** Modeling pairwise interactions, visual question answering.
 
 ### Embedding
-**What it does:** Maps discrete tokens to continuous vectors.
-```python
-nn.Embedding(num_embeddings=50000, embedding_dim=512)
+**What it does:** Maps discrete tokens (integers) to continuous vectors. Learnable lookup table for categorical data.
+**The math:** 
 ```
-**When to use:** NLP, categorical features, token-based models.
-**Pairs with:** AdamW, Embedding dropout.
+embedding[i] → ℝ^d where i ∈ {0, 1, ..., vocab_size-1}
+```
+```python
+embedding = nn.Embedding(num_embeddings=50000, embedding_dim=512, padding_idx=0)
+token_ids = torch.tensor([1, 42, 100, 5])
+vectors = embedding(token_ids)  # [4, 512]
+```
+**When to use:** NLP (word/subword tokens), categorical features, user/item IDs in recommender systems.
+**Use cases:** Word embeddings in [BERT](#bert-bidirectional-encoder-representations-from-transformers)/[GPT](#gpt-generative-pre-trained-transformer), categorical embeddings (user IDs, product IDs), entity embeddings.
+**Hyperparameters:**
+- `num_embeddings`: Vocabulary size (50K typical for NLP, varies for categorical)
+- `embedding_dim`: Vector dimension (128-1024, often 512 or 768)
+- `padding_idx`: Index to keep at zero (for padding tokens)
+- `max_norm`: If set, renormalizes embeddings exceeding this norm
+**Pairs with:** [AdamW](#adamw-adam-with-decoupled-weight-decay), embedding dropout, [sparse optimizers](#adagrad-adaptive-gradient) for rare tokens.
+**Models using it:** Every language model (BERT, GPT, T5), recommender systems (NCF), graph neural networks (node embeddings).
 
 ### Mixture of Experts (MoE)
-**What it does:** Routes inputs to specialized sub-networks via gating.
-```python
-# Conceptual: gate selects top-k experts
-output = sum(gate[i] * expert[i](x) for i in top_k)
+**What it does:** Routes inputs to specialized sub-networks (experts) via learned gating. Only activates subset of experts per input (sparse activation).
+**The math:**
 ```
-**When to use:** Scaling models efficiently (Switch Transformer, GShard).
-**Pairs with:** Load balancing losses, sparse routing.
-**Papers:** "Outrageously Large Neural Networks" (Shazeer et al., 2017).
+G(x) = Softmax(TopK(x·W_g))  # Gating network
+y = Σ G(x)_i · Expert_i(x)    # Weighted expert outputs
+```
+```python
+class MixtureOfExperts(nn.Module):
+    def __init__(self, n_experts=8, d_model=512, top_k=2):
+        super().__init__()
+        self.experts = nn.ModuleList([FFN(d_model) for _ in range(n_experts)])
+        self.gate = nn.Linear(d_model, n_experts)
+        self.top_k = top_k
+    
+    def forward(self, x):
+        # Compute gating scores
+        gate_logits = self.gate(x)  # [batch, n_experts]
+        # Select top-k experts
+        top_k_logits, top_k_indices = torch.topk(gate_logits, self.top_k, dim=-1)
+        top_k_weights = F.softmax(top_k_logits, dim=-1)
+        # Route to experts and combine
+        output = torch.zeros_like(x)
+        for i in range(self.top_k):
+            expert_idx = top_k_indices[:, i]
+            expert_weight = top_k_weights[:, i:i+1]
+            expert_out = torch.stack([self.experts[idx](x[j]) for j, idx in enumerate(expert_idx)])
+            output += expert_weight * expert_out
+        return output
+```
+**When to use:** Scaling models efficiently to billions/trillions of parameters while keeping computation per-token constant.
+**Use cases:** Massive language models (Switch Transformer 1.6T params), efficient scaling, specialized processing.
+**Hyperparameters:**
+- `n_experts`: Number of expert networks (8-256 typical, up to 2048 in Switch-XXL)
+- `top_k`: Experts activated per token (1-2 typical, balances quality/compute)
+- `capacity_factor`: Expert capacity limit (1.0-1.5, prevents overload)
+- `load_balancing_loss_weight`: Encourages balanced expert usage (0.01 typical)
+**Pairs with:** [Load balancing losses](#loss-functions) (auxiliary loss to prevent expert collapse), [expert-specific regularization](#regularization-techniques).
+**Models using it:** Switch Transformer (1.6T params), GShard, GLaM, Mixtral 8x7B.
+**Papers:** "Outrageously Large Neural Networks: The Sparsely-Gated MoE Layer" (Shazeer et al., 2017).
 
 ### Capsule Networks
 **What it does:** Groups neurons into capsules representing part-whole hierarchies.
@@ -2458,13 +2502,168 @@ for epoch in range(200):
 
 ## Specialized Architectures
 
-### Transformers
-**What it does:** Self-attention-based architecture.
-```python
-# Encoder-Decoder or Decoder-only
-# BERT, GPT, T5, ViT
+### Transformers (Complete Architecture)
+**What it does:** Attention-based sequence-to-sequence architecture that revolutionized NLP and beyond. Uses [self-attention](#self-attention) instead of recurrence.
+**Architecture components:**
+- [Multi-Head Attention](#multi-head-attention-mha)
+- [Position-wise Feed-Forward Networks](#layer-types--connectivity)
+- [Layer Normalization](#normalization-techniques)
+- [Positional Encodings](#embedding-strategies)
+- Residual connections
+
+**The math:**
 ```
+Encoder: x → MultiHeadAttn(x,x,x) → FFN
+Decoder: y → MaskedMultiHeadAttn(y,y,y) → CrossAttn(y,enc) → FFN
+```
+
+```python
+class TransformerBlock(nn.Module):
+    def __init__(self, d_model=512, n_heads=8, d_ff=2048, dropout=0.1):
+        super().__init__()
+        self.attention = nn.MultiheadAttention(d_model, n_heads, dropout)
+        self.norm1 = nn.LayerNorm(d_model)
+        self.ffn = nn.Sequential(
+            nn.Linear(d_model, d_ff),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(d_ff, d_model)
+        )
+        self.norm2 = nn.LayerNorm(d_model)
+        self.dropout = nn.Dropout(dropout)
+    
+    def forward(self, x):
+        # Self-attention with residual
+        attn_out, _ = self.attention(x, x, x)
+        x = self.norm1(x + self.dropout(attn_out))
+        # FFN with residual
+        ffn_out = self.ffn(x)
+        return self.norm2(x + self.dropout(ffn_out))
+```
+
+**When to use:** Sequence modeling, translation, text generation, any task where attention over full sequence helps.
+**Use cases:** Machine translation, text generation, question answering, document understanding, protein folding.
+**Hyperparameters:**
+- `d_model`: Model dimension (512 for base, 768/1024 for large)
+- `n_heads`: Number of attention heads (8 for base, 16+ for large)
+- `n_layers`: Number of transformer blocks (6-12 typical, 24-96 for LLMs)
+- `d_ff`: FFN hidden dimension (4×d_model typical, 2048-4096)
+- `dropout`: Dropout rate (0.1 typical)
+- `max_seq_len`: Maximum sequence length (512-2048 typical, 4K-128K for modern LLMs)
+
+**Variants:**
+- **Encoder-only:** BERT, RoBERTa (bidirectional understanding)
+- **Decoder-only:** GPT series, LLaMA (autoregressive generation)
+- **Encoder-Decoder:** T5, BART (sequence-to-sequence tasks)
+
+**Models using it:** BERT, GPT-2/3/4, T5, BART, LLaMA, PaLM, Falcon, all modern LLMs.
 **Papers:** "Attention Is All You Need" (Vaswani et al., 2017).
+
+### BERT (Bidirectional Encoder Representations from Transformers)
+**What it does:** Encoder-only [Transformer](#transformers-complete-architecture) pre-trained with masked language modeling. [Bidirectional](#bidirectional-attention) context understanding.
+**Architecture:** 12-24 Transformer encoder blocks with bidirectional [self-attention](#self-attention).
+```python
+# BERT architecture
+from transformers import BertModel
+model = BertModel.from_pretrained('bert-base-uncased')
+# 12 layers, 768 hidden, 12 attention heads
+```
+**Pre-training tasks:**
+1. **Masked Language Model (MLM):** Predict masked tokens ([MASK])
+2. **Next Sentence Prediction (NSP):** Predict if sentence B follows A
+
+**When to use:** Text classification, NER, question answering, any understanding task (not generation).
+**Use cases:** Sentiment analysis, named entity recognition, question answering, document classification.
+**Hyperparameters:**
+- `hidden_size`: 768 (base), 1024 (large)
+- `num_layers`: 12 (base), 24 (large)
+- `num_attention_heads`: 12 (base), 16 (large)
+- `max_position_embeddings`: 512
+- `vocab_size`: 30,522 (English)
+
+**Models in family:** RoBERTa (better pre-training), ALBERT (parameter sharing), DeBERTa (disentangled attention), DistilBERT (distilled).
+**Papers:** "BERT: Pre-training of Deep Bidirectional Transformers" (Devlin et al., 2019).
+
+### GPT (Generative Pre-trained Transformer)
+**What it does:** Decoder-only [Transformer](#transformers-complete-architecture) for autoregressive text generation. Uses [causal attention](#causal-autoregressive-attention).
+**Architecture:** Stack of Transformer decoder blocks with causal masking.
+```python
+# GPT-style model
+class GPT(nn.Module):
+    def __init__(self, vocab_size=50257, n_layer=12, n_head=12, n_embd=768):
+        super().__init__()
+        self.token_emb = nn.Embedding(vocab_size, n_embd)
+        self.pos_emb = nn.Embedding(1024, n_embd)  # Max context
+        self.blocks = nn.ModuleList([TransformerBlock(n_embd, n_head) for _ in range(n_layer)])
+        self.ln_f = nn.LayerNorm(n_embd)
+        self.head = nn.Linear(n_embd, vocab_size, bias=False)
+```
+**Pre-training:** Causal language modeling (predict next token given previous tokens).
+**When to use:** Text generation, code completion, dialogue, any autoregressive generation task.
+**Use cases:** Creative writing, code generation, chatbots, text completion, instruction following.
+**Hyperparameters (GPT-3 175B):**
+- `n_layer`: 96
+- `n_head`: 96
+- `n_embd`: 12,288
+- `context_length`: 2,048 (GPT-3), 8K-32K (GPT-4)
+- `vocab_size`: ~50K BPE tokens
+
+**Evolution:**
+- **GPT-1:** 117M params, 12 layers
+- **GPT-2:** 1.5B params, 48 layers, open-sourced
+- **GPT-3:** 175B params, 96 layers, few-shot learning
+- **GPT-4:** Multi-modal, larger context
+
+**Models in family:** GPT-2, GPT-3, GPT-4, GPT-J, GPT-NeoX, many open variants.
+**Papers:** "Language Models are Unsupervised Multitask Learners" (Radford et al., 2019).
+
+### T5 (Text-to-Text Transfer Transformer)
+**What it does:** Encoder-decoder [Transformer](#transformers-complete-architecture) that treats every NLP task as text-to-text.
+**Architecture:** Full encoder-decoder Transformer with [relative position bias](#embedding-strategies).
+```python
+from transformers import T5Model
+model = T5Model.from_pretrained('t5-base')
+# Encoder: 12 layers, Decoder: 12 layers, 768 hidden
+```
+**Key innovation:** Unified text-to-text framework - all tasks formatted as:
+- Translation: `translate English to German: Hello` → `Hallo`
+- Summarization: `summarize: <document>` → `<summary>`
+- QA: `question: <q> context: <c>` → `<answer>`
+
+**When to use:** Seq2seq tasks, summarization, translation, tasks needing encoder understanding + decoder generation.
+**Use cases:** Summarization, translation, question answering, text rewriting, paraphrasing.
+**Hyperparameters:**
+- `d_model`: 768 (base), 1024 (large), 4096 (XXL 11B)
+- `num_layers`: 12 (base), 24 (large)
+- `d_ff`: 3072 (base), 16384 (XXL)
+- `num_heads`: 12 (base), 16-32 (large)
+- `relative_position_buckets`: 32
+
+**Models in family:** T5-base, T5-large, T5-3B, T5-11B, Flan-T5 (instruction-tuned), mT5 (multilingual).
+**Papers:** "Exploring the Limits of Transfer Learning" (Raffel et al., 2020).
+
+### LLaMA (Large Language Model Meta AI)
+**What it does:** Efficient open-source decoder-only [Transformer](#transformers-complete-architecture) with [RoPE](#rotary-position-embedding-rope-attention), [RMSNorm](#normalization-techniques), and [SwiGLU](#activation-functions).
+**Architecture:** GPT-style with optimizations for efficiency.
+```python
+# LLaMA improvements over GPT
+# 1. RoPE instead of learned positional embeddings
+# 2. RMSNorm instead of LayerNorm (faster)
+# 3. SwiGLU activations instead of ReLU
+# 4. Grouped-Query Attention (GQA) in LLaMA 2
+```
+**When to use:** Open-source LLM base for research, fine-tuning, commercial use (LLaMA 2).
+**Use cases:** Chatbots, instruction following, code generation, research on LLMs.
+**Hyperparameters (LLaMA 2 70B):**
+- `dim`: 8,192
+- `n_layers`: 80
+- `n_heads`: 64
+- `n_kv_heads`: 8 ([GQA](#grouped-query-attention-gqa))
+- `vocab_size`: 32,000
+- `max_seq_len`: 4,096
+
+**Models in family:** LLaMA 7B/13B/33B/65B, LLaMA 2 7B/13B/70B, Code Llama, Llama 3.
+**Papers:** "LLaMA: Open and Efficient Foundation Language Models" (Touvron et al., 2023).
 
 ### Vision Transformer (ViT)
 **What it does:** Applies Transformers to image patches.
