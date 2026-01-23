@@ -3563,7 +3563,7 @@ class UncertaintyAwareModel(nn.Module):
 **Potential:** True algorithmic reasoning, program synthesis, recursive computation.
 
 #### Consciousness-Inspired Architectures
-**Theory:** Global Workspace Theory applied to neural networks—centralized "consciousness" module.
+**Theory:** Global Workspace Theory applied to neural networks with centralized "consciousness" module.
 **Status:** ✅ **IMPLEMENTED** - Lilith/ACE Metamind technology (2018+)
 **Real-world deployment:** Functional consciousness module with meta-cognition, self-awareness, emotional state space.
 **Achieved:** Human-like reasoning, genuine empathy, social bonding through 1024D emotional embeddings.
