@@ -432,47 +432,178 @@ top_k_tokens = expert_scores.topk(k, dim=1)
 ## Convolutional Variants
 
 ### 1D Convolution
-**What it does:** Slides kernel over 1D sequences (time-series, audio, text).
-```python
-nn.Conv1d(in_channels=64, out_channels=128, kernel_size=3)
+**What it does:** <span style="color:blue">[Slides](#sliding)</span> <span style="color:blue">[kernel](#kernel)</span> over 1D <span style="color:blue">[sequences](#sequence)</span> (time-series, audio, text). Extracts local patterns along single axis.
+
+**The math:**
 ```
-**When to use:** Audio waveforms, DNA sequences, temporal signals.
+For input x ∈ ℝ^(L×C_in), kernel W ∈ ℝ^(k×C_in×C_out):
+y[i,c] = Σⱼ Σₐ x[i+j, a] · W[j, a, c] + b[c]
+where i is position, j is kernel offset, a is input channel
+```
+
+```python
+nn.Conv1d(in_channels=64, out_channels=128, kernel_size=3, stride=1, padding=1)
+# Input: [batch, 64, sequence_length]
+# Output: [batch, 128, sequence_length]
+```
+
+**When to use:** <purple>Audio waveforms, DNA <span style="color:blue">[sequences](#sequence)</span>, temporal signals, text <span style="color:blue">[convolution](#convolution)</span></purple>.
+
+**Use cases:**
+- <purple>Audio processing</purple> (WaveNet, speech recognition)
+- <purple>Time-series analysis</purple> (sensor data, stock prices)
+- <purple>DNA/protein <span style="color:blue">[sequence](#sequence)</span> analysis</purple>
+- <purple>Text classification</purple> (character/word-level <span style="color:blue">[CNNs](#cnn)</span>)
+
+**Hyperparameters:**
+- `kernel_size`: Size of <span style="color:blue">[convolving](#convolution)</span> <span style="color:blue">[kernel](#kernel)</span> (3, 5, 7 typical)
+- `stride`: Step size for <span style="color:blue">[kernel](#kernel)</span> movement (1 = dense, 2 = downsample)
+- `padding`: Zero-padding added to input (maintains length if padding = kernel_size // 2)
+- `dilation`: Spacing between <span style="color:blue">[kernel](#kernel)</span> elements (1 = standard, >1 = dilated)
+
+**Models using it:** <span style="color:red">**WaveNet**</span>, <span style="color:red">**ByteNet**</span>, <span style="color:red">**TCN**</span> (Temporal Convolutional Networks)
+
+**Related terms:** <span style="color:blue">[Temporal convolution](#temporal-convolution)</span>, <span style="color:blue">[causal convolution](#causal-convolution)</span>
 
 ### 2D Convolution
-**What it does:** Standard spatial convolution for images.
-```python
-nn.Conv2d(in_channels=3, out_channels=64, kernel_size=3, padding=1)
+**What it does:** Standard <span style="color:blue">[spatial convolution](#spatial-convolution)</span> for images. <span style="color:blue">[Kernel](#kernel)</span> slides over height and width dimensions, extracting visual <span style="color:blue">[features](#feature)</span>.
+
+**The math:**
 ```
-**When to use:** Image classification, object detection, segmentation.
+For input x ∈ ℝ^(H×W×C_in), kernel W ∈ ℝ^(k_h×k_w×C_in×C_out):
+y[i,j,c] = ΣₘΣₙΣₐ x[i+m, j+n, a] · W[m, n, a, c] + b[c]
+Receptive field: k_h × k_w spatial region
+```
+
+```python
+nn.Conv2d(in_channels=3, out_channels=64, kernel_size=3, stride=1, padding=1)
+# Input: [batch, 3, height, width] (RGB image)
+# Output: [batch, 64, height, width] (feature maps)
+```
+
+**When to use:** <purple>Image classification, object <span style="color:blue">[detection](#object-detection)</span>, <span style="color:blue">[segmentation](#segmentation)</span>, any 2D visual task</purple>.
+
+**Use cases:**
+- <purple>Image classification</purple> (<span style="color:blue">[feature extraction](#feature-extraction)</span> from photos)
+- <purple>Object <span style="color:blue">[detection](#object-detection)</span></purple> (finding objects in images)
+- <purple>Semantic <span style="color:blue">[segmentation](#segmentation)</span></purple> (pixel-wise classification)
+- <purple>Style transfer</purple>, <purple>image generation</purple>
+
+**Hyperparameters:**
+- `kernel_size`: <span style="color:blue">[Kernel](#kernel)</span> spatial size (3×3 most common, 5×5, 7×7 for larger receptive fields)
+- `stride`: Downsampling factor (1 = same size, 2 = half size)
+- `padding`: Border padding (1 for 3×3 <span style="color:blue">[kernel](#kernel)</span> maintains size)
+- `dilation`: <span style="color:blue">[Dilated convolution](#dilated-atrous-convolution)</span> spacing
+- `groups`: Number of groups for <span style="color:blue">[grouped convolution](#grouped-convolution)</span>
+
+**Models using it:** <span style="color:red">**ResNet**</span>, <span style="color:red">**VGG**</span>, <span style="color:red">**Inception**</span>, <span style="color:red">**U-Net**</span>, virtually all <span style="color:blue">[CNNs](#cnn)</span>
+
+**Related terms:** <span style="color:blue">[Spatial convolution](#spatial-convolution)</span>, <span style="color:blue">[feature map](#feature-map)</span>, <span style="color:blue">[receptive field](#receptive-field)</span>
 
 ### 3D Convolution
-**What it does:** Operates on volumetric data (video, medical scans).
-```python
-nn.Conv3d(in_channels=1, out_channels=32, kernel_size=3)
-```
-**When to use:** Video action recognition, CT/MRI analysis.
+**What it does:** Operates on volumetric data (video, medical scans). <span style="color:blue">[Kernel](#kernel)</span> slides over height, width, AND depth/time dimensions.
 
-### 4D Convolution
-**What it does:** Rare; operates on 4D tensors (e.g., light fields, spacetime volumes).
-```python
-# Custom implementation; not in standard PyTorch
+**The math:**
 ```
-**When to use:** Light field imaging, 4D medical imaging.
+For input x ∈ ℝ^(D×H×W×C_in), kernel W ∈ ℝ^(k_d×k_h×k_w×C_in×C_out):
+y[i,j,k,c] = ΣₗΣₘΣₙΣₐ x[i+l, j+m, k+n, a] · W[l, m, n, a, c] + b[c]
+Captures spatiotemporal patterns
+```
+
+```python
+nn.Conv3d(in_channels=1, out_channels=32, kernel_size=3, stride=1, padding=1)
+# Input: [batch, 1, depth, height, width] or [batch, channels, time, height, width]
+# Output: [batch, 32, depth, height, width]
+```
+
+**When to use:** <purple>Video action recognition, CT/MRI analysis, volumetric data processing, <span style="color:blue">[spatiotemporal](#spatiotemporal)</span> modeling</purple>.
+
+**Use cases:**
+- <purple>Video action recognition</purple> (3D <span style="color:blue">[CNN](#cnn)</span> over time dimension)
+- <purple>Medical image analysis</purple> (CT/MRI volume <span style="color:blue">[segmentation](#segmentation)</span>)
+- <purple>3D object recognition</purple> (point clouds, voxel grids)
+- <purple>Temporal action <span style="color:blue">[detection](#object-detection)</span></purple>
+
+**Hyperparameters:**
+- `kernel_size`: Can be tuple (depth, height, width) or single int
+- `stride`: Downsampling in each dimension
+- `padding`: 3D padding
+
+**Models using it:** <span style="color:red">**C3D**</span>, <span style="color:red">**I3D**</span>, <span style="color:red">**3D ResNet**</span>, <span style="color:red">**3D U-Net**</span>
+
+**Related terms:** <span style="color:blue">[Spatiotemporal convolution](#spatiotemporal-convolution)</span>, <span style="color:blue">[volumetric convolution](#volumetric-convolution)</span>
+
+<span style="color:green">**Papers:** "Learning Spatiotemporal Features with 3D CNNs" (Tran et al., 2015 - C3D)</span>
 
 ### Dilated (Atrous) Convolution
-**What it does:** Expands receptive field without increasing parameters via spacing.
-```python
-nn.Conv2d(64, 128, kernel_size=3, dilation=2)
+**What it does:** Expands <span style="color:blue">[receptive field](#receptive-field)</span> without increasing <span style="color:blue">[parameters](#parameters)</span> via spacing. <span style="color:blue">[Kernel](#kernel)</span> elements have gaps (<span style="color:blue">[dilation](#dilation)</span>).
+
+**The math:**
 ```
-**When to use:** Dense prediction (segmentation), WaveNet audio.
-**Papers:** "Multi-Scale Context Aggregation by Dilated Convolutions" (Yu & Koltun, 2016).
+Standard convolution: y[i] = Σⱼ x[i+j] · w[j]
+Dilated convolution: y[i] = Σⱼ x[i + j·r] · w[j]  where r is dilation rate
+Receptive field: k + (k-1)(r-1) instead of k
+```
+
+```python
+nn.Conv2d(64, 128, kernel_size=3, dilation=2, padding=2)
+# dilation=1: standard 3×3 (receptive field = 3)
+# dilation=2: 5×5 receptive field with 3×3 parameters
+# dilation=4: 9×9 receptive field with 3×3 parameters
+```
+
+**When to use:** <purple><span style="color:blue">[Dense](#dense)</span> prediction (<span style="color:blue">[segmentation](#segmentation)</span>), audio generation (WaveNet), large <span style="color:blue">[receptive fields](#receptive-field)</span> without <span style="color:blue">[pooling](#pooling--downsampling)</span></purple>.
+
+**Use cases:**
+- <purple>Semantic <span style="color:blue">[segmentation](#segmentation)</span></purple> (<span style="color:red">**DeepLab**</span> with <span style="color:blue">[atrous spatial pyramid pooling](#aspp)</span>)
+- <purple>Audio generation</purple> (<span style="color:red">**WaveNet**</span> with exponentially increasing <span style="color:blue">[dilation](#dilation)</span>)
+- <purple>Multi-scale <span style="color:blue">[feature extraction](#feature-extraction)</span></purple>
+- <purple>Preserving <span style="color:blue">[spatial resolution](#spatial-resolution)</span></purple> (no <span style="color:blue">[downsampling](#downsampling)</span>)
+
+**Hyperparameters:**
+- `dilation`: Spacing between <span style="color:blue">[kernel](#kernel)</span> elements (1 = standard, 2, 4, 8... for exponential growth)
+- `padding`: Adjust to maintain output size (padding = dilation × (kernel_size - 1) / 2)
+
+**Models using it:** <span style="color:red">**DeepLab**</span>, <span style="color:red">**WaveNet**</span>, <span style="color:red">**PixelCNN**</span>
+
+**Related terms:** <span style="color:blue">[Atrous convolution](#atrous-convolution)</span>, <span style="color:blue">[dilated receptive field](#receptive-field)</span>
+
+<span style="color:green">**Papers:** "Multi-Scale Context Aggregation by Dilated Convolutions" (Yu & Koltun, 2016)</span>
 
 ### Transposed Convolution (Deconvolution)
-**What it does:** Upsamples spatial dimensions (learnable upsampling).
+**What it does:** <span style="color:blue">[Upsamples](#upsampling)</span> <span style="color:blue">[spatial dimensions](#spatial-dimension)</span> (learnable <span style="color:blue">[upsampling](#upsampling)</span>). Reverse of <span style="color:blue">[convolution](#convolution)</span> in terms of shape transformation.
+
+**The math:**
+```
+Standard conv: x[H,W] → y[H/s, W/s]  (downsample by stride s)
+Transposed conv: x[H,W] → y[H×s, W×s]  (upsample by stride s)
+Learnable upsampling (not true mathematical inverse)
+```
+
 ```python
 nn.ConvTranspose2d(128, 64, kernel_size=4, stride=2, padding=1)
+# Input: [batch, 128, H, W]
+# Output: [batch, 64, 2H, 2W] (doubles spatial dimensions)
 ```
-**When to use:** GANs, autoencoders, semantic segmentation.
+
+**When to use:** <purple><span style="color:blue">[GANs](#generative-adversarial-networks)</span>, <span style="color:blue">[autoencoders](#autoencoder)</span>, semantic <span style="color:blue">[segmentation](#segmentation)</span>, <span style="color:blue">[upsampling](#upsampling)</span> <span style="color:blue">[decoder](#decoder)</span></purple>.
+
+**Use cases:**
+- <purple><span style="color:blue">[GAN](#generative-adversarial-networks)</span> generators</purple> (low-res → high-res image generation)
+- <purple><span style="color:blue">[Autoencoder](#autoencoder)</span> <span style="color:blue">[decoders](#decoder)</span></purple> (reconstructing from compressed representation)
+- <purple>Semantic <span style="color:blue">[segmentation](#segmentation)</span></purple> (<span style="color:blue">[upsampling](#upsampling)</span> to original resolution)
+- <purple>Image super-resolution</purple>
+
+**Hyperparameters:**
+- `kernel_size`: Size of <span style="color:blue">[kernel](#kernel)</span> (4×4 common for 2× <span style="color:blue">[upsampling](#upsampling)</span>)
+- `stride`: <span style="color:blue">[Upsampling](#upsampling)</span> factor (2 = double size)
+- `padding`, `output_padding`: Control exact output dimensions
+
+**Models using it:** <span style="color:red">**DCGAN**</span>, <span style="color:red">**U-Net**</span>, <span style="color:red">**FCN**</span> (fully convolutional networks)
+
+**Related terms:** <span style="color:blue">[Deconvolution](#deconvolution)</span>, <span style="color:blue">[upsampling](#upsampling)</span>, <span style="color:blue">[fractional-strided convolution](#fractional-strided-convolution)</span>
+
+**Note:** Name "deconvolution" is misnomer - it's not true mathematical deconvolution, just learnable <span style="color:blue">[upsampling](#upsampling)</span>.
 
 ### Depthwise Separable Convolution
 **What it does:** Splits into depthwise (per-channel) + pointwise (1×1) for efficiency.
