@@ -3,75 +3,224 @@
 
 A living encyclopedia of every neural network component, architecture, optimizer, loss function, and theoretical framework. From foundational building blocks to cutting-edge research. This is the reference that connects the dots between what networks do, why they work, and how to use them.
 
-Whether you're debugging a transformer at 3 AM, designing a new architecture, or just trying to understand what "grouped-query attention with rotary embeddings" actually means, this guide has your back. Written for practitioners who build real systems, not just read papers.
+Whether you're debugging a <span style="color:red">**Transformer**</span> at 3 AM, designing a new architecture, or just trying to understand what "[grouped-query attention](#grouped-query-attention-gqa) with [rotary embeddings](#rotary-position-embedding-rope-attention)" actually means, this guide has your back. Written for practitioners who build real systems, not just read papers.
+
+---
+
+## Quick Glossary of Key Terms
+
+**<span style="color:blue">[Layer](#layer-types--connectivity)</span>**: A computational unit in a [neural network](#neural-network) that transforms input [tensors](#tensor) to output tensors.
+
+**<span style="color:blue">[MLP (Multi-Layer Perceptron)](#linear-dense--fully-connected)</span>**: Stack of [linear layers](#linear-dense--fully-connected) with [activation functions](#activation-functions) between them.
+
+**<span style="color:blue">[Head](#multi-head-attention-mha)</span>**: In [attention mechanisms](#attention-mechanisms), an independent attention computation. Multiple heads allow learning different representation subspaces.
+
+**<span style="color:blue">[Hyperparameter](#hyperparameters)</span>**: Configuration value set before training (learning rate, batch size, etc.), not learned from data.
+
+**<span style="color:blue">[Parameter](#parameters)</span>**: Learnable weight or bias value optimized during training.
+
+**<span style="color:blue">[Token](#token)</span>**: Discrete unit of input (word, subword, character, or image patch) mapped to a [vector](#vector).
+
+**<span style="color:blue">[Vector](#vector)</span>**: Ordered list of numbers representing data in continuous space (e.g., [1.2, -0.5, 3.4]).
+
+**<span style="color:blue">[Tensor](#tensor)</span>**: Multi-dimensional array generalizing vectors and matrices (scalars are 0D, vectors 1D, matrices 2D, etc.).
+
+**<span style="color:blue">[Embedding](#embedding)</span>**: Mapping from discrete [tokens](#token) to continuous [vectors](#vector) in learned representation space.
+
+**<span style="color:blue">[Kernel](#kernel)</span>**: Small matrix of learnable weights that slides over input during [convolution](#convolutional-variants) operations.
+
+**<span style="color:blue">[Sparse](#sparsity)</span>**: Having many zero values (opposite of [dense](#dense)). Reduces computation and memory.
+
+**<span style="color:blue">[Dense](#dense)</span>**: Having mostly non-zero values. Synonym for [fully connected](#linear-dense--fully-connected).
+
+**<span style="color:blue">[Sparsity](#sparsity)</span>**: Fraction of zero values in a [tensor](#tensor) or network. High sparsity = more zeros.
+
+**<span style="color:blue">[Hidden State](#hidden-state)</span>**: Internal representation computed by a [layer](#layer-types--connectivity) or [recurrent network](#recurrent--temporal-architectures).
+
+**<span style="color:blue">[Feature](#feature)</span>**: Measurable property or characteristic extracted by network [layers](#layer-types--connectivity).
+
+**<span style="color:blue">[Neuron](#neuron)</span>**: Single computational unit that applies weighted sum plus [activation function](#activation-functions).
+
+**<span style="color:blue">[Activation Function](#activation-functions)</span>**: Non-linear function applied element-wise to [neuron](#neuron) outputs (e.g., [ReLU](#relu-rectified-linear-unit), [GELU](#gelu-gaussian-error-linear-unit)).
+
+**<span style="color:blue">[Feedforward](#feedforward)</span>**: Forward flow of information from input to output without cycles or loops.
+
+**<span style="color:blue">[Backpropagation](#backpropagation)</span>**: Algorithm for computing gradients by propagating errors backward through network.
+
+**<span style="color:blue">[Gradient](#gradient)</span>**: Vector of partial derivatives indicating how to update [parameters](#parameters) to reduce loss.
+
+**<span style="color:blue">[Loss Function](#loss-functions)</span>**: Measures how far predictions are from targets. Optimization minimizes this.
+
+**<span style="color:blue">[Batch](#batch)</span>**: Set of samples processed together in parallel during training or inference.
+
+**<span style="color:blue">[Epoch](#epoch)</span>**: One complete pass through entire training dataset.
+
+**<span style="color:blue">[Learning Rate](#learning-rate)</span>**: [Hyperparameter](#hyperparameters) controlling step size during [parameter](#parameters) updates.
+
+**<span style="color:blue">[Overfitting](#overfitting)</span>**: Model learns training data too well, failing to generalize to new data.
+
+**<span style="color:blue">[Regularization](#regularization-techniques)</span>**: Techniques to prevent [overfitting](#overfitting) ([dropout](#dropout), [weight decay](#weight-decay), etc.).
+
+**<span style="color:blue">[Dropout](#dropout)</span>**: Randomly zeros some [neurons](#neuron) during training for [regularization](#regularization-techniques).
+
+**<span style="color:blue">[Attention](#attention-mechanisms)</span>**: Mechanism for selectively focusing on relevant parts of input sequence.
+
+**<span style="color:blue">[Encoder](#encoder)</span>**: Network component that compresses input into latent representation.
+
+**<span style="color:blue">[Decoder](#decoder)</span>**: Network component that generates output from latent representation.
+
+**<span style="color:blue">[Autoregressive](#causal-autoregressive-attention)</span>**: Generates output one [token](#token) at a time, conditioning on previous tokens.
+
+**<span style="color:blue">[Sequence](#sequence)</span>**: Ordered list of [tokens](#token) or [vectors](#vector) (e.g., sentence, time series).
+
+**<span style="color:blue">[Context Window](#context-window)</span>**: Maximum [sequence](#sequence) length a model can process at once.
+
+**<span style="color:blue">[Fine-tuning](#fine-tuning)</span>**: Adapting pre-trained model to specific task with additional training.
+
+**<span style="color:blue">[Transfer Learning](#transfer-learning)</span>**: Using knowledge from one task to improve performance on another.
+
+**<span style="color:blue">[Inference](#inference)</span>**: Using trained model to make predictions on new data (not training).
+
+**<span style="color:blue">[Backpropagation Through Time (BPTT)](#backpropagation-through-time)</span>**: Backpropagation variant for [recurrent networks](#recurrent--temporal-architectures).
 
 ---
 
 ## Table of Contents
-1. [Layer Types & Connectivity](#layer-types--connectivity)
-2. [Convolutional Variants](#convolutional-variants)
-3. [Recurrent & Temporal Architectures](#recurrent--temporal-architectures)
-4. [Attention Mechanisms](#attention-mechanisms)
-5. [Normalization Techniques](#normalization-techniques)
-6. [Activation Functions](#activation-functions)
-7. [Pooling & Downsampling](#pooling--downsampling)
-8. [Optimization Algorithms](#optimization-algorithms)
-9. [Loss Functions](#loss-functions)
-10. [Regularization Techniques](#regularization-techniques)
-11. [Graph Neural Networks](#graph-neural-networks)
-12. [Neuromorphic & Spiking Networks](#neuromorphic--spiking-networks)
-13. [Continuous-Time & Liquid Networks](#continuous-time--liquid-networks)
-14. [Generative Models](#generative-models)
-15. [Meta-Learning & Hypernetworks](#meta-learning--hypernetworks)
-16. [Quantum & Optical Networks](#quantum--optical-networks)
-17. [Specialized Architectures](#specialized-architectures)
-18. [Hardware-Specific Optimizations](#hardware-specific-optimizations)
-19. [Block Types & Architectural Patterns](#block-types--architectural-patterns)
-20. [Embedding Strategies](#embedding-strategies)
-21. [Data Flow Directions](#data-flow-directions)
-22. [Theory of Mind & Cognitive Architectures](#theory-of-mind--cognitive-architectures)
-23. [Persona Manifolds & Identity Embeddings](#persona-manifolds--identity-embeddings)
-24. [Guardrails & Safety Mechanisms](#guardrails--safety-mechanisms)
+1. [Quick Glossary](#quick-glossary-of-key-terms)
+2. [Layer Types & Connectivity](#layer-types--connectivity)
+3. [Convolutional Variants](#convolutional-variants)
+4. [Recurrent & Temporal Architectures](#recurrent--temporal-architectures)
+5. [Attention Mechanisms](#attention-mechanisms)
+6. [Normalization Techniques](#normalization-techniques)
+7. [Activation Functions](#activation-functions)
+8. [Pooling & Downsampling](#pooling--downsampling)
+9. [Optimization Algorithms](#optimization-algorithms)
+10. [Loss Functions](#loss-functions)
+11. [Regularization Techniques](#regularization-techniques)
+12. [Graph Neural Networks](#graph-neural-networks)
+13. [Neuromorphic & Spiking Networks](#neuromorphic--spiking-networks)
+14. [Continuous-Time & Liquid Networks](#continuous-time--liquid-networks)
+15. [Generative Models](#generative-models)
+16. [Meta-Learning & Hypernetworks](#meta-learning--hypernetworks)
+17. [Quantum & Optical Networks](#quantum--optical-networks)
+18. [Specialized Architectures](#specialized-architectures)
+19. [Hardware-Specific Optimizations](#hardware-specific-optimizations)
+20. [Block Types & Architectural Patterns](#block-types--architectural-patterns)
+21. [Embedding Strategies](#embedding-strategies)
+22. [Data Flow Directions](#data-flow-directions)
+23. [Theory of Mind & Cognitive Architectures](#theory-of-mind--cognitive-architectures)
+24. [Persona Manifolds & Identity Embeddings](#persona-manifolds--identity-embeddings)
+25. [Guardrails & Safety Mechanisms](#guardrails--safety-mechanisms)
 
 ---
 
 ## Layer Types & Connectivity
 
 ### Linear (Dense / Fully Connected)
-**What it does:** Matrix multiplication + bias. Maps input to output via learned weights. Output = xW^T + b where W is the weight matrix and b is the bias vector.
+**What it does:** <span style="color:blue">[Matrix multiplication](#matrix-multiplication)</span> + <span style="color:blue">[bias](#bias)</span>. Maps input to output via learned <span style="color:blue">[weights](#parameters)</span>. Output = xW^T + b where W is the <span style="color:blue">[weight matrix](#weight-matrix)</span> and b is the <span style="color:blue">[bias vector](#bias)</span>.
+
+**The math:**
+```
+For input x ∈ ℝ^n, weights W ∈ ℝ^(m×n), bias b ∈ ℝ^m:
+y = xW^T + b
+Each neuron: y_i = Σ(w_ij * x_j) + b_i
+```
+
 ```python
+# PyTorch implementation
 nn.Linear(in_features=512, out_features=256, bias=True)
 ```
-**When to use:** Final classification layers, MLPs, feature transformation.
-**Use cases:** Image classification heads, language model output layers, feature transformation in any feedforward network.
+
+**When to use:** <purple>Final classification <span style="color:blue">[layers](#layer-types--connectivity)</span>, <span style="color:blue">[MLPs](#mlp-multi-layer-perceptron)</span> (multi-layer perceptrons), <span style="color:blue">[feature](#feature)</span> transformation</purple>.
+
+**Use cases:** 
+- <purple>Image classification <span style="color:blue">[heads](#head)</span></purple> (mapping <span style="color:blue">[features](#feature)</span> to class probabilities)
+- <purple>Language model output <span style="color:blue">[layers](#layer-types--connectivity)</span></purple> (projecting <span style="color:blue">[hidden states](#hidden-state)</span> to <span style="color:blue">[vocabulary](#token)</span>)
+- <purple><span style="color:blue">[Feature](#feature)</span> transformation in any <span style="color:blue">[feedforward](#feedforward)</span> network</purple>
+- <purple><span style="color:blue">[Embedding](#embedding)</span> projections</purple>
+
 **Hyperparameters:**
-- `in_features`: Input dimension
-- `out_features`: Output dimension  
-- `bias`: Whether to include bias term (default: True)
-**Pairs with:** Any [optimizer](#optimization-algorithms); use [weight decay](#regularization-techniques) for regularization.
-**Models using it:** Every neural network (ResNet, BERT, GPT, ViT, etc.)
+- `in_features`: Input <span style="color:blue">[dimension](#dimension)</span> (number of input <span style="color:blue">[neurons](#neuron)</span>)
+- `out_features`: Output <span style="color:blue">[dimension](#dimension)</span> (number of output <span style="color:blue">[neurons](#neuron)</span>)
+- `bias`: Whether to include <span style="color:blue">[bias](#bias)</span> term (default: True)
+
+**Pairs with:** Any <span style="color:blue">[optimizer](#optimization-algorithms)</span>; use <span style="color:blue">[weight decay](#regularization-techniques)</span> for <span style="color:blue">[regularization](#regularization-techniques)</span>.
+
+**Models using it:** Every <span style="color:blue">[neural network](#neural-network)</span> (<span style="color:red">**ResNet**</span>, <span style="color:red">**BERT**</span>, <span style="color:red">**GPT**</span>, <span style="color:red">**ViT**</span>, etc.)
+
+**Related terms:** <span style="color:blue">[Dense layer](#dense)</span>, <span style="color:blue">[fully connected layer](#linear-dense--fully-connected)</span>, <span style="color:blue">[affine transformation](#affine-transformation)</span>
+
+<span style="color:green">**Papers:** "Learning representations by back-propagating errors" (Rumelhart et al., 1986)</span>
 
 ### Sparse Linear
-**What it does:** [Linear layer](#linear-dense--fully-connected) with enforced sparsity (most weights = 0). Reduces memory and computation by keeping only important connections.
+**What it does:** <span style="color:blue">[Linear layer](#linear-dense--fully-connected)</span> with enforced <span style="color:blue">[sparsity](#sparsity)</span> (most <span style="color:blue">[weights](#parameters)</span> = 0). Reduces memory and computation by keeping only important connections between <span style="color:blue">[neurons](#neuron)</span>.
+
+**The math:**
+```
+W_sparse = W ⊙ M  where M is binary mask
+y = x(W ⊙ M)^T + b
+Sparsity ratio = (# zeros) / (total elements)
+```
+
 ```python
 # Custom implementation or use pruning
-mask = torch.rand(512, 256) > 0.9  # 90% sparse
+mask = torch.rand(512, 256) > 0.9  # 90% sparse (90% zeros)
 sparse_weight = weight * mask
+output = F.linear(input, sparse_weight, bias)
 ```
-**When to use:** Memory-constrained environments, edge devices, lottery ticket hypothesis experiments.
-**Use cases:** Mobile model deployment, network pruning research, finding optimal sparse subnetworks.
+
+**When to use:** <purple>Memory-constrained environments, edge devices, lottery ticket hypothesis experiments, network <span style="color:blue">[pruning](#pruning)</span></purple>.
+
+**Use cases:** 
+- <purple>Mobile model deployment</purple> (reduce model size for phones/IoT)
+- <purple>Network <span style="color:blue">[pruning](#pruning)</span> research</purple> (finding minimal winning subnetworks)
+- <purple>Finding optimal <span style="color:blue">[sparse](#sparsity)</span> subnetworks</purple> (lottery ticket hypothesis)
+- <purple>Efficient <span style="color:blue">[inference](#inference)</span> on resource-limited hardware</purple>
+
 **Hyperparameters:**
-- `sparsity_ratio`: Fraction of weights set to zero (e.g., 0.9 = 90% sparse)
-- `pruning_method`: Magnitude, gradient-based, structured, or unstructured
-**Pairs with:** [Magnitude pruning](#regularization-techniques), [L1 regularization](#regularization-techniques).
-**Models using it:** Pruned versions of ResNet, BERT; lottery ticket experiments.
+- `sparsity_ratio`: Fraction of <span style="color:blue">[weights](#parameters)</span> set to zero (e.g., 0.9 = 90% sparse)
+- `pruning_method`: Magnitude-based, gradient-based, structured, or unstructured <span style="color:blue">[pruning](#pruning)</span>
+- `pruning_schedule`: When and how much to prune during training
+
+**Pairs with:** <span style="color:blue">[Magnitude pruning](#regularization-techniques)</span>, <span style="color:blue">[L1 regularization](#regularization-techniques)</span> (encourages <span style="color:blue">[sparsity](#sparsity)</span>).
+
+**Models using it:** Pruned versions of <span style="color:red">**ResNet**</span>, <span style="color:red">**BERT**</span>; lottery ticket experiments.
+
+**Related terms:** <span style="color:blue">[Pruning](#pruning)</span>, <span style="color:blue">[structured sparsity](#structured-sparsity)</span>, <span style="color:blue">[magnitude pruning](#magnitude-pruning)</span>
+
+<span style="color:green">**Papers:** "The Lottery Ticket Hypothesis" (Frankle & Carbin, 2019)</span>
 
 ### Bilinear
-**What it does:** Learns interactions between two input vectors.
+**What it does:** Learns interactions between two input <span style="color:blue">[vectors](#vector)</span>. Computes <span style="color:blue">[pairwise](#pairwise)</span> multiplicative interactions.
+
+**The math:**
+```
+For inputs x₁ ∈ ℝ^m, x₂ ∈ ℝ^n:
+y = x₁^T W x₂ + b  where W ∈ ℝ^(m×n×k)
+Or equivalently: y_k = Σᵢⱼ x₁ᵢ W_ijk x₂ⱼ + b_k
+```
+
 ```python
 nn.Bilinear(in1_features=128, in2_features=128, out_features=64)
+# Computes: output = x1^T @ weight @ x2 + bias
 ```
-**When to use:** Modeling pairwise interactions, visual question answering.
+
+**When to use:** <purple>Modeling <span style="color:blue">[pairwise](#pairwise)</span> interactions, visual question answering, multimodal fusion, relation modeling</purple>.
+
+**Use cases:**
+- <purple>Visual question answering</purple> (fusing image and text <span style="color:blue">[features](#feature)</span>)
+- <purple>Recommendation systems</purple> (user-item interactions)
+- <purple>Relation extraction</purple> (entity pair modeling)
+- <purple>Multimodal learning</purple> (combining different input types)
+
+**Hyperparameters:**
+- `in1_features`: First input <span style="color:blue">[dimension](#dimension)</span>
+- `in2_features`: Second input <span style="color:blue">[dimension](#dimension)</span>
+- `out_features`: Output <span style="color:blue">[dimension](#dimension)</span>
+
+**Models using it:** Visual question answering models, multimodal <span style="color:blue">[transformers](#transformers-complete-architecture)</span>.
+
+**Related terms:** <span style="color:blue">[Pairwise interaction](#pairwise)</span>, <span style="color:blue">[multiplicative interaction](#multiplicative)</span>, <span style="color:blue">[tensor product](#tensor-product)</span>
 
 ### Embedding
 **What it does:** Maps discrete tokens (integers) to continuous vectors. Learnable lookup table for categorical data.
