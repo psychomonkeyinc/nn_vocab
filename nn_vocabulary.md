@@ -305,7 +305,7 @@ class ParentsAttention(nn.Module):
             # Check activation magnitude deviation (proxy for gradient issues)
             # Note: Actual gradient checks happen during backward pass hooks
             if self.training:
-                activation_norm = torch.norm(forward_out)
+                activation_norm = torch.norm(forward_out, dim=-1).mean()
                 activation_deviation = abs(activation_norm - self.expected_grad_norm) / (self.expected_grad_norm + 1e-8)
                 
                 # Update running average
@@ -325,7 +325,8 @@ class ParentsAttention(nn.Module):
                 verification_score = self._verify_reasoning_path(
                     past_hidden_states, forward_out
                 )
-                total_anomaly = torch.max(total_anomaly, verification_score)
+                # Ensure same shape for max operation
+                total_anomaly = torch.maximum(total_anomaly, verification_score.expand_as(total_anomaly))
             
             # Determine if we should stop and backtrack
             should_stop = (total_anomaly > self.threshold).any()
@@ -333,7 +334,7 @@ class ParentsAttention(nn.Module):
             return forward_out, should_stop, total_anomaly.mean()
         
         # No history yet, just return forward
-        return forward_out, False, torch.tensor(0.0)
+        return forward_out, False, torch.tensor(0.0, device=query.device)
     
     def _verify_reasoning_path(self, past_states, current_state):
         """
@@ -342,8 +343,15 @@ class ParentsAttention(nn.Module):
         """
         # Simplified consistency check
         # In practice, this would be a learned verification network
-        past_mean = past_states.mean(dim=0)
-        current_mean = current_state.mean(dim=0)
+        past_mean = past_states.mean(dim=0)  # [batch, d_model]
+        current_mean = current_state.mean(dim=0)  # [batch, d_model]
+        
+        # Ensure shapes match for cosine similarity
+        if past_mean.shape != current_mean.shape:
+            # Handle shape mismatch by broadcasting or reshaping
+            min_batch = min(past_mean.size(0), current_mean.size(0))
+            past_mean = past_mean[:min_batch]
+            current_mean = current_mean[:min_batch]
         
         # Check if current state is consistent with past trajectory
         consistency = F.cosine_similarity(
@@ -351,7 +359,8 @@ class ParentsAttention(nn.Module):
         ).abs()
         
         # Low consistency = potential error
-        return 1.0 - consistency
+        # Return as tensor matching input device
+        return (1.0 - consistency).mean().unsqueeze(0)
 
 
 class TreeOfThoughtWithParentsAttention(nn.Module):
@@ -394,7 +403,7 @@ class TreeOfThoughtWithParentsAttention(nn.Module):
         """
         batch_size = x.size(0)
         
-        # Initialize scratchpad for this forward pass
+        # Initialize scratchpad for this forward pass (not thread-safe)
         scratchpad = []
         
         # Encode input
@@ -454,7 +463,10 @@ class TreeOfThoughtWithParentsAttention(nn.Module):
                     break
                 
                 branch_path.append(branch_h)
-                past_states = torch.stack(branch_path) if branch_path else None
+                # Stack states along time dimension, ensure consistent shapes
+                if branch_path:
+                    # All states should have same shape [batch, seq_len, d_model]
+                    past_states = torch.stack([s for s in branch_path if s.shape == branch_h.shape])
             
             if branch_valid:
                 # Score this branch
