@@ -346,12 +346,19 @@ class ParentsAttention(nn.Module):
         past_mean = past_states.mean(dim=0)  # [batch, d_model]
         current_mean = current_state.mean(dim=0)  # [batch, d_model]
         
-        # Ensure shapes match for cosine similarity
+        # Ensure shapes match completely for cosine similarity
         if past_mean.shape != current_mean.shape:
-            # Handle shape mismatch by broadcasting or reshaping
+            # Handle any shape mismatch by taking minimum dimensions
+            # This is a fallback; ideally shapes should always match
+            if past_mean.dim() != current_mean.dim():
+                # Dimension mismatch - return high error signal
+                return torch.tensor(1.0, device=current_state.device).unsqueeze(0)
+            
+            # Match batch and feature dimensions
             min_batch = min(past_mean.size(0), current_mean.size(0))
-            past_mean = past_mean[:min_batch]
-            current_mean = current_mean[:min_batch]
+            min_features = min(past_mean.size(-1), current_mean.size(-1))
+            past_mean = past_mean[:min_batch, ..., :min_features]
+            current_mean = current_mean[:min_batch, ..., :min_features]
         
         # Check if current state is consistent with past trajectory
         consistency = F.cosine_similarity(
@@ -403,7 +410,9 @@ class TreeOfThoughtWithParentsAttention(nn.Module):
         """
         batch_size = x.size(0)
         
-        # Initialize scratchpad for this forward pass (not thread-safe)
+        # Initialize scratchpad for this forward pass
+        # Note: This implementation is not thread-safe. For concurrent inference,
+        # use model.eval() mode and separate model instances per thread
         scratchpad = []
         
         # Encode input
@@ -440,11 +449,13 @@ class TreeOfThoughtWithParentsAttention(nn.Module):
             
             # Process this branch with Parent's Attention
             for layer in self.tree_layers:
+                # Self-attention: Q, K, V all from current branch state
+                # This allows the model to refine its current reasoning
                 step_out, should_stop, anomaly = layer(
-                    branch_h.transpose(0, 1),
-                    branch_h.transpose(0, 1),
-                    branch_h.transpose(0, 1),
-                    past_states
+                    branch_h.transpose(0, 1),  # Query: current state
+                    branch_h.transpose(0, 1),  # Key: current state
+                    branch_h.transpose(0, 1),  # Value: current state
+                    past_states                # Past states for Parent's Attention
                 )
                 
                 branch_h = step_out.transpose(0, 1)
@@ -465,8 +476,9 @@ class TreeOfThoughtWithParentsAttention(nn.Module):
                 branch_path.append(branch_h)
                 # Stack states along time dimension, ensure consistent shapes
                 if branch_path:
-                    # All states should have same shape [batch, seq_len, d_model]
-                    past_states = torch.stack([s for s in branch_path if s.shape == branch_h.shape])
+                    # Filter states with matching shape and ensure we have at least one
+                    matching_states = [s for s in branch_path if s.shape == branch_h.shape]
+                    past_states = torch.stack(matching_states) if matching_states else None
             
             if branch_valid:
                 # Score this branch
