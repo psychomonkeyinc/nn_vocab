@@ -272,7 +272,7 @@ class ParentsAttention(nn.Module):
         # Gradient expectation (running average)
         self.register_buffer('expected_grad_norm', torch.tensor(1.0))
         self.register_buffer('grad_history', torch.zeros(100))
-        self.grad_idx = 0
+        self.register_buffer('grad_idx', torch.tensor(0, dtype=torch.long))
         
     def forward(self, query, key, value, past_hidden_states):
         """
@@ -302,23 +302,24 @@ class ParentsAttention(nn.Module):
             combined = torch.cat([forward_out, backward_out], dim=-1)
             anomaly_score = self.anomaly_detector(combined).squeeze(-1)
             
-            # Check gradient deviation
+            # Check activation magnitude deviation (proxy for gradient issues)
+            # Note: Actual gradient checks happen during backward pass hooks
             if self.training:
-                grad_norm = torch.norm(query.grad) if query.grad is not None else 0
-                grad_deviation = abs(grad_norm - self.expected_grad_norm) / (self.expected_grad_norm + 1e-8)
+                activation_norm = torch.norm(forward_out)
+                activation_deviation = abs(activation_norm - self.expected_grad_norm) / (self.expected_grad_norm + 1e-8)
                 
                 # Update running average
-                self.grad_history[self.grad_idx % 100] = grad_norm
-                self.grad_idx += 1
+                self.grad_history[self.grad_idx % 100] = activation_norm.detach()
+                self.grad_idx.add_(1)
                 self.expected_grad_norm = self.grad_history.mean()
                 
                 # Combine with attention-based anomaly
-                total_anomaly = (anomaly_score + grad_deviation) / 2
+                total_anomaly = (anomaly_score + activation_deviation) / 2
             else:
                 total_anomaly = anomaly_score
             
-            # Random backward verification
-            should_verify = torch.rand(1).item() < self.p_verify
+            # Random backward verification (with deterministic option)
+            should_verify = (torch.rand(1, device=query.device).item() < self.p_verify) if self.training else False
             if should_verify:
                 # Additional verification pass
                 verification_score = self._verify_reasoning_path(
@@ -381,9 +382,6 @@ class TreeOfThoughtWithParentsAttention(nn.Module):
         # Branch scoring
         self.branch_scorer = nn.Linear(d_model, 1)
         
-        # Scratchpad memory
-        self.scratchpad = []
-        
     def forward(self, x, explore_branches=True):
         """
         Args:
@@ -396,6 +394,9 @@ class TreeOfThoughtWithParentsAttention(nn.Module):
         """
         batch_size = x.size(0)
         
+        # Initialize scratchpad for this forward pass
+        scratchpad = []
+        
         # Encode input
         h = self.embedding(x) + self.pos_encoding[:x.size(1)]
         for layer in self.encoder_layers:
@@ -403,18 +404,18 @@ class TreeOfThoughtWithParentsAttention(nn.Module):
         
         if explore_branches:
             # Tree of Thought: Explore multiple paths
-            paths = self._explore_tree(h, depth=0)
+            paths = self._explore_tree(h, depth=0, scratchpad=scratchpad)
             
             # Select best path
             best_path = max(paths, key=lambda p: p['score'])
             
-            return best_path['output'], self.scratchpad
+            return best_path['output'], scratchpad
         else:
             # Single path reasoning
             output = self._single_path_reasoning(h)
-            return output, self.scratchpad
+            return output, scratchpad
     
-    def _explore_tree(self, h, depth, max_depth=5):
+    def _explore_tree(self, h, depth, scratchpad, max_depth=5):
         """Explore multiple reasoning paths with Parent's Attention"""
         if depth >= max_depth:
             return [{'output': h, 'score': 0.0, 'path': []}]
@@ -442,7 +443,7 @@ class TreeOfThoughtWithParentsAttention(nn.Module):
                 # Parent's Attention detected anomaly!
                 if should_stop:
                     # Log to scratchpad
-                    self.scratchpad.append({
+                    scratchpad.append({
                         'branch': branch_id,
                         'depth': depth,
                         'anomaly_score': anomaly.item(),
